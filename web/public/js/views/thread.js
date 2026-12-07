@@ -290,17 +290,21 @@ export function createThread(convId) {
   const list = createMessageList(convId);
   const composer = createComposer(convId);
 
+  // The name is a button: it opens the safety number. Under it, one quiet line: online, and how safe the chat is.
   const presence = h('span', { class: 'presence-text' });
-  const chip = h('button', { type: 'button', class: 'chip', 'aria-expanded': 'false' });
+  const dot = h('span', { class: 'dot-online', 'aria-hidden': 'true', hidden: true });
+  const trust = h('span', { class: 'trust' });
+  const chip = h('button', { type: 'button', class: 'trust-btn', 'aria-expanded': 'false', title: 'Safety number' }, trust);
+  const titleBox = h('div', { class: 'thread-title' }, h('h1', null, name), h('div', { class: 'thread-sub' }, presence, chip));
   const panel = h('section', { class: 'safety', 'aria-label': 'Safety number', hidden: true });
   let panelOpen = false;
   let numberToken = 0;
 
   function statusParts() {
     const s = peerStatus(conv);
-    if (s === 'verified') return { cls: 'ok', icon: 'shield', text: 'Verified · encrypted' };
+    if (s === 'verified') return { cls: 'ok', icon: 'shield', text: 'Verified' };
     if (s === 'changed') return { cls: 'warn', icon: 'shieldAlert', text: 'Safety number changed' };
-    return { cls: 'amber', icon: 'shield', text: 'Encrypted · not verified yet' };
+    return { cls: 'amber', icon: 'shield', text: 'Not verified' };
   }
 
   async function renderPanel() {
@@ -338,12 +342,13 @@ export function createThread(convId) {
 
   function renderHead() {
     const p = statusParts();
-    clear(chip);
-    chip.className = 'chip chip-' + p.cls;
-    chip.append(icon(p.icon, 16), h('span', null, p.text));
+    clear(trust);
+    trust.className = 'trust trust-' + p.cls;
+    trust.append(icon(p.icon, 15), h('span', null, p.text));
     const online = S.online.has(name);
     presence.textContent = online ? 'Online' : '';
     presence.className = 'presence-text' + (online ? ' on' : '');
+    dot.hidden = !online;
   }
 
   async function askClear() {
@@ -360,7 +365,7 @@ export function createThread(convId) {
   const sizeItems = SIZES.map((s) => ({ label: s.label + ' (' + s.short + ')', checked: getTextSize() === s.value, onSelect: () => setTextSize(s.value) }));
 
   const more = menu({
-    label: 'More', ariaLabel: 'More options for this conversation',
+    label: 'More', iconName: 'more', ariaLabel: 'More options for this conversation', className: 'head-act',
     items: [
       { label: 'Photos, videos and links', icon: 'gallery', onSelect: () => openGallery(convId) },
       { label: 'Send code', icon: 'code', onSelect: () => openCodeDialog(convId) },
@@ -370,19 +375,19 @@ export function createThread(convId) {
     ]
   });
 
-  function callBtn(kind, label, video) {
+  // Labelled buttons, compact: on a phone the word sits under the icon.
+  function callBtn(kind, label, long, video) {
     return h('button', {
-      type: 'button', class: 'btn btn-ghost call-btn', 'aria-label': label + ' with ' + name,
+      type: 'button', class: 'btn btn-ghost call-btn head-act', 'aria-label': long + ' with ' + name, title: long,
       onclick: () => { if (getCall()) toast('You are already in a call.'); else startCall(convId, video); }
-    }, icon(kind, 20), h('span', null, label));
+    }, icon(kind, 22), h('span', null, label));
   }
 
   const head = h('header', { class: 'thread-head' },
-    h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to all conversations', onclick: goList }, icon('back', 22)),
-    avatar(name),
-    h('div', { class: 'thread-title' }, h('h1', null, name), presence),
-    h('div', { class: 'thread-actions' }, callBtn('phone', 'Voice call', false), callBtn('video', 'Video call', true), more),
-    h('div', { class: 'thread-status' }, chip));
+    h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to all conversations', onclick: goList }, icon('back', 24)),
+    h('span', { class: 'conv-av' }, avatar(name), dot),
+    titleBox,
+    h('div', { class: 'thread-actions' }, callBtn('phone', 'Call', 'Voice call', false), callBtn('video', 'Video', 'Video call', true), more));
   chip.addEventListener('click', () => togglePanel());
 
   const el = h('div', { class: 'thread' }, head, panel, list.el, composer);

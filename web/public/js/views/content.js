@@ -202,8 +202,12 @@ export function messageContent(m, convId) {
     if (m.text) out.push(h('p', { class: 'msg-text' }, linkify(m.text)));
     return out;
   }
-  const out = richText(m.text || '');
-  if (m.preview) { const c = previewCard(m.preview); if (c) out.push(c); }
+  const text = (m.text || '').trim();
+  const card = m.preview ? previewCard(m.preview) : null;
+  // A link sent on its own: the card says it all (it opens the link), no need to repeat the long address above it.
+  const linkOnly = card && text && firstUrl(text) === text;
+  const out = linkOnly ? [] : richText(m.text || '');
+  if (card) out.push(card);
   return out;
 }
 
