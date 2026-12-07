@@ -41,14 +41,12 @@ install -d -m 750 -o root -g commu /etc/commu
 install -d -m 700 -o root -g root /var/backups/commu
 
 if [[ ! -f /etc/commu/commu.env ]]; then
-  gate="$(openssl rand -base64 96 | tr -dc 'a-hj-km-np-z2-9' | cut -c1-12 | sed 's/.\{4\}/&-/g;s/-$//')"
   umask 027
   cat > /etc/commu/commu.env <<ENV
 COMMU_ADDR=127.0.0.1:8090
 COMMU_DATA_DIR=/var/lib/commu
 COMMU_PUBLIC_HOST=$DOMAIN
 COMMU_DEV_MODE=false
-COMMU_GATE_PASSWORD=$gate
 COMMU_SECRET=$(openssl rand -hex 32)
 COMMU_TURN_ENABLE=true
 COMMU_TURN_PUBLIC_IP=$PUBLIC_IP
@@ -59,7 +57,6 @@ COMMU_TURN_SECRET=$(openssl rand -hex 32)
 ENV
   chown root:commu /etc/commu/commu.env
   chmod 640 /etc/commu/commu.env
-  echo "SITE_PASSWORD_CREATED: $gate"
 else
   echo "Settings file already exists; left untouched."
 fi

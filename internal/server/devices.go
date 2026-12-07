@@ -41,7 +41,7 @@ func (s *Server) handleDeviceLinkDelete(w http.ResponseWriter, r *http.Request) 
 	noContent(w)
 }
 
-// handleDeviceClaim signs the new device in. Like an invite link, it needs no site password: the QR code is the key.
+// handleDeviceClaim signs the new device in: the QR code is the key.
 func (s *Server) handleDeviceClaim(w http.ResponseWriter, r *http.Request) {
 	if s.locked(w, r, ipLock(r)) {
 		return
@@ -75,7 +75,6 @@ func (s *Server) handleDeviceClaim(w http.ResponseWriter, r *http.Request) {
 	if !s.startSession(w, r, u.ID) {
 		return
 	}
-	s.setGate(w)
 	s.hub.Send(u.ID, map[string]any{"t": "device.linked", "label": uaLabel(r.UserAgent())})
 	writeJSON(w, http.StatusOK, struct {
 		meJSON

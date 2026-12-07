@@ -33,7 +33,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := config.Config{GatePassword: "door-pass", Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test"}
+	cfg := config.Config{Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test"}
 	srv := New(cfg, st, fstest.MapFS{"index.html": {Data: []byte("<html>shell</html>")}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -84,9 +84,6 @@ func rnd(n int) string {
 func (e *env) register(name, invite string) *person {
 	e.t.Helper()
 	c := e.newClient()
-	if code, _ := e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"}); code != 204 {
-		e.t.Fatalf("gate: %d", code)
-	}
 	pub := make([]byte, 65)
 	pub[0] = 4
 	_, _ = rand.Read(pub[1:])
@@ -131,34 +128,28 @@ func befriend(t *testing.T, a, b *person) string {
 	return c.ID
 }
 
-func TestGateIsRequired(t *testing.T) {
+func TestNothingIsReadableWithoutASession(t *testing.T) {
 	e := newEnv(t)
 	c := e.newClient()
-	if code, _ := e.do(c, "GET", "/api/conversations", nil); code != 401 {
-		t.Fatalf("expected 401 without gate, got %d", code)
+	for _, p := range []string{"/api/conversations", "/api/requests", "/api/invites", "/api/me", "/api/stats", "/api/sessions"} {
+		if code, _ := e.do(c, "GET", p, nil); code != 401 {
+			t.Fatalf("%s without a session must be 401, got %d", p, code)
+		}
 	}
-	if code, _ := e.do(c, "POST", "/api/gate", map[string]string{"password": "wrong"}); code != 401 {
-		t.Fatalf("wrong password should be 401, got %d", code)
+	if code, _ := e.do(c, "GET", "/api/kdf?username=louis", nil); code != 200 {
+		t.Fatalf("sign-in parameters are public (fake for unknown names): %d", code)
 	}
 	if code, _ := e.do(c, "GET", "/healthz", nil); code != 200 {
 		t.Fatalf("healthz must stay open, got %d", code)
 	}
-}
-
-func TestGateLockout(t *testing.T) {
-	e := newEnv(t)
-	c := e.newClient()
-	for i := 0; i < 5; i++ {
-		e.do(c, "POST", "/api/gate", map[string]string{"password": "nope"})
-	}
-	if code, _ := e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"}); code != 429 {
-		t.Fatalf("expected lockout (429) after 5 failures, got %d", code)
+	if code, _ := e.do(c, "POST", "/api/gate", map[string]string{"password": "x"}); code != 404 {
+		t.Fatalf("there is no site password any more: %d", code)
 	}
 }
 
 func TestCSRFHeaderRequired(t *testing.T) {
 	e := newEnv(t)
-	req, _ := http.NewRequest("POST", e.ts.URL+"/api/gate", strings.NewReader(`{"password":"door-pass"}`))
+	req, _ := http.NewRequest("POST", e.ts.URL+"/api/login", strings.NewReader(`{"username":"alice","auth":"x"}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -175,7 +166,6 @@ func TestInviteIsSingleUse(t *testing.T) {
 	inv := e.operatorInvite()
 	e.register("alice", inv)
 	c := e.newClient()
-	e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"})
 	pub := make([]byte, 65)
 	pub[0] = 4
 	code, _ := e.do(c, "POST", "/api/register", map[string]any{
@@ -211,7 +201,6 @@ func TestMemberInviteLimitAndRecordedInviter(t *testing.T) {
 func TestLoginProofAndNoEnumeration(t *testing.T) {
 	e := newEnv(t)
 	c := e.newClient()
-	e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"})
 	code1, b1 := e.do(c, "POST", "/api/login", map[string]string{"username": "ghost", "auth": rnd(32)})
 	e.register("alice", e.operatorInvite())
 	code2, b2 := e.do(c, "POST", "/api/login", map[string]string{"username": "alice", "auth": rnd(32)})
@@ -321,12 +310,9 @@ func TestStaticFallbackAndHeaders(t *testing.T) {
 	}
 }
 
-func TestInviteLinkOpensTheDoorWithoutThePassword(t *testing.T) {
+func TestJoinSaysWhoInvitedOnly(t *testing.T) {
 	e := newEnv(t)
 	c := e.newClient()
-	if code, _ := e.do(c, "GET", "/api/kdf?username=louis", nil); code != 401 {
-		t.Fatalf("door must be closed first, got %d", code)
-	}
 	if code, _ := e.do(c, "POST", "/api/join", map[string]string{"code": "NOPE-NOPE"}); code != 400 {
 		t.Fatalf("bad code must be refused, got %d", code)
 	}
@@ -334,11 +320,58 @@ func TestInviteLinkOpensTheDoorWithoutThePassword(t *testing.T) {
 	if code != 200 || !strings.Contains(string(body), `"inviter":""`) {
 		t.Fatalf("join with operator invite: %d %s", code, body)
 	}
-	if code, _ := e.do(c, "GET", "/api/kdf?username=louis", nil); code != 200 {
-		t.Fatalf("door must be open after a valid invite, got %d", code)
-	}
 	if code, _ := e.do(c, "GET", "/api/conversations", nil); code != 401 {
-		t.Fatalf("the invite opens the door only, not the app: %d", code)
+		t.Fatalf("an invite is not a session: %d", code)
+	}
+}
+
+func TestMemberOpensAnInviteLink(t *testing.T) {
+	e := newEnv(t)
+	a := e.register("alice", e.operatorInvite())
+	b := e.register("bobby", e.operatorInvite())
+	newInvite := func() string {
+		_, body := a.do("POST", "/api/invites", nil)
+		var inv store.Invite
+		_ = json.Unmarshal(body, &inv)
+		return inv.Code
+	}
+	code1 := newInvite()
+	if code, body := a.do("POST", "/api/invites/"+code1+"/accept", nil); code != 400 || !strings.Contains(string(body), "own_invite") {
+		t.Fatalf("own link: %d %s", code, body)
+	}
+	// A request bobby sent earlier is settled by the link.
+	b.do("POST", "/api/requests", map[string]string{"username": "alice"})
+	code, body := b.do("POST", "/api/invites/"+code1+"/accept", nil)
+	if code != 200 || !strings.Contains(string(body), `"existed":false`) || !strings.Contains(string(body), `"username":"alice"`) {
+		t.Fatalf("accept: %d %s", code, body)
+	}
+	if _, body := a.do("GET", "/api/conversations", nil); !strings.Contains(string(body), `"username":"bobby"`) {
+		t.Fatalf("alice has the chat at once: %s", body)
+	}
+	if _, body := a.do("GET", "/api/requests", nil); strings.Contains(string(body), "bobby") {
+		t.Fatalf("no request left between them: %s", body)
+	}
+	if _, body := a.do("GET", "/api/invites", nil); strings.Contains(string(body), code1) {
+		t.Fatalf("the link is used up: %s", body)
+	}
+	if code, _ := b.do("POST", "/api/invites/"+code1+"/accept", nil); code != 400 {
+		t.Fatalf("a used link does not work again: %d", code)
+	}
+	// Already chatting: the link opens the same chat and is removed.
+	code2 := newInvite()
+	code, body = b.do("POST", "/api/invites/"+code2+"/accept", nil)
+	if code != 200 || !strings.Contains(string(body), `"existed":true`) {
+		t.Fatalf("existing chat: %d %s", code, body)
+	}
+	if _, body := a.do("GET", "/api/invites", nil); strings.Contains(string(body), code2) {
+		t.Fatalf("the link is removed when the chat already exists: %s", body)
+	}
+	if _, body := a.do("GET", "/api/conversations", nil); strings.Count(string(body), `"username":"bobby"`) != 1 {
+		t.Fatalf("still one chat: %s", body)
+	}
+	// An operator invite is only for new accounts.
+	if code, _ := b.do("POST", "/api/invites/"+e.operatorInvite()+"/accept", nil); code != 400 {
+		t.Fatalf("operator invite for a member: %d", code)
 	}
 }
 
@@ -386,7 +419,6 @@ func TestMemberInviteStartsTheConversationAtOnce(t *testing.T) {
 	}
 	// An operator invite (from the command line) has no inviter, so no conversation.
 	c2 := e.newClient()
-	e.do(c2, "POST", "/api/gate", map[string]string{"password": "door-pass"})
 	_, rb = e.do(c2, "POST", "/api/register", map[string]any{
 		"invite": e.operatorInvite(), "username": "nora", "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
 		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10),

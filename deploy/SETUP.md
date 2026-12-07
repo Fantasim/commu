@@ -7,7 +7,7 @@ Runs at **https://private.arysociety.com** on the same server as MySpace (set up
 | What | Where |
 |---|---|
 | Binary | `/opt/commu/commu` (previous version `commu.old`) |
-| Settings | `/etc/commu/commu.env` (mode 640, root:commu). Holds the site password and two secrets. |
+| Settings | `/etc/commu/commu.env` (mode 640, root:commu). Holds two secrets (an old `COMMU_GATE_PASSWORD` line is ignored). |
 | Database | `/var/lib/commu/commu.db` (SQLite, WAL). Holds ciphertext, public keys, wrapped private keys. |
 | Backups | `/var/lib/commu/backups/commu-<stamp>.db`, one per deploy, the newest 14 are kept (a failed backup stops the deploy) |
 | Service | systemd unit `commu`, user `commu`, hardened (can write only `/var/lib/commu`) |
@@ -31,14 +31,12 @@ First invite on a fresh database (the first member needs one; members then invit
 runuser -u commu -- env COMMU_DATA_DIR=/var/lib/commu /opt/commu/commu invite
 ```
 
-Change the site password: edit `COMMU_GATE_PASSWORD` in `/etc/commu/commu.env`, then `systemctl restart commu`.
-Everyone's gate cookie stops working at once; their accounts and chats are untouched.
-Forgot it? It is in that file (`grep COMMU_GATE_PASSWORD /etc/commu/commu.env`), and any signed-in member can read it
-in the app under Settings > Site password.
+There is no site password: an invitation link (or a code from `commu invite`) is the only way to make an account,
+and members sign in with their name and password.
 
 ## Brute force and lockouts
 
-Wrong site passwords, invite codes, sign-ins and QR device links are counted per IP (and per username for sign-in)
+Wrong invite codes, sign-ins and QR device links are counted per IP (and per username for sign-in)
 in the database, so a restart does not reset them. After 5 failures the key is locked for 1, 2, 4, 8... minutes, up
 to 24 hours for an IP and 1 hour for a username (PROTOCOL.md 6.1.1). Each failure and lock is logged, with the IP:
 

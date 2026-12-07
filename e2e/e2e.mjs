@@ -15,12 +15,11 @@ const CHROME = process.env.CHROME || process.env.HOME + '/.cache/ms-playwright/c
 const SHOTS = process.env.SHOTS || join(tmpdir(), 'commu-shots');
 mkdirSync(SHOTS, { recursive: true });
 const REMOTE = process.env.E2E_URL; // run against a deployed site instead of a local server
-const GATE = process.env.E2E_GATE || 'door-pass';
 const PORT = 8091, URL = REMOTE || `http://127.0.0.1:${PORT}/`;
 const dataDir = mkdtempSync(join(tmpdir(), 'commu-e2e-'));
 const env = {
   ...process.env, COMMU_ADDR: `127.0.0.1:${PORT}`, COMMU_PUBLIC_HOST: `127.0.0.1:${PORT}`, COMMU_DEV_MODE: 'true',
-  COMMU_DATA_DIR: dataDir, COMMU_GATE_PASSWORD: 'door-pass', COMMU_SECRET: 'x'.repeat(40),
+  COMMU_DATA_DIR: dataDir, COMMU_SECRET: 'x'.repeat(40),
 };
 
 const server = REMOTE ? { stdout: { on() {} }, stderr: { on() {} }, kill() {} } : spawn(BIN, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -58,12 +57,7 @@ const alice = await person('alice'), bobby = await person('bobby'), carol = awai
 const pass = 'correct horse battery';
 const shot = (p, name) => p.screenshot({ path: SHOTS + '/' + name });
 
-async function door(page) {
-  await page.getByLabel('Access password', { exact: true }).fill(GATE);
-  await page.getByRole('button', { name: 'Continue' }).click();
-}
 async function signInAs(page, name) {
-  await door(page);
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Password', { exact: true }).fill(pass);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -80,11 +74,11 @@ async function finishSignUp(p, shotName) {
   if (await page.getByRole('dialog').count()) throw new Error('no dialog may stand between sign-up and the app');
   if (shotName) await shot(page, shotName);
 }
-/** Operator-made code typed by hand: door, then "I have an invite code". */
+/** Operator-made code typed by hand: "I have an invite code" on the sign-in screen. */
 async function signUpManual(p) {
   const { page } = p;
   await page.goto(URL);
-  await door(page);
+  if (await page.getByLabel('Access password').count()) throw new Error('there is no site password any more');
   await page.getByRole('button', { name: 'I have an invite code' }).click();
   await page.getByLabel('Invite code', { exact: true }).fill(invite());
   await fillCreate(page, p.name);
@@ -116,19 +110,19 @@ await step('alice (first member) signs up with a typed operator code; empty dash
   await signUpManual(alice);
   const a = alice.page;
   await a.getByRole('heading', { name: 'Welcome to Commu' }).waitFor(T);
-  await a.locator('.start').getByRole('heading', { name: 'Invite a friend' }).waitFor(T);
-  await a.locator('.start').getByRole('heading', { name: 'Chat with someone already here' }).waitFor(T);
+  await a.locator('.start').getByRole('heading', { name: 'Invite someone' }).waitFor(T);
+  await a.locator('.pane .start').getByText('Already on Commu? Add them by username').waitFor(T);
   await shot(a, '01-empty-dashboard.png');
 });
 
 let linkBobby = '';
-await step('alice presses Invite a friend: the LINK appears at once, with Copy link', async () => {
+await step('alice makes an invitation link: it appears at once, with Copy link', async () => {
   const a = alice.page;
-  await a.locator('.start').getByRole('button', { name: 'Invite a friend' }).click();
+  await a.locator('.start').getByRole('button', { name: 'Make an invitation link' }).click();
   linkBobby = await readInviteLink(a, a.locator('.start'));
   if (!/\/#join=[^\s]+$/.test(linkBobby) || !linkBobby.startsWith(new globalThis.URL(a.url()).origin)) throw new Error('link format: ' + linkBobby);
   await a.locator('.start').getByRole('button', { name: /Copy link/ }).waitFor(T);
-  await a.getByText('Works once, for 48 hours. Send it only to your friend.').first().waitFor(T);
+  await a.getByText('Works once, for 48 hours. Send it only to the person you want to chat with.').first().waitFor(T);
   await a.locator('.start').getByRole('button', { name: /Copy link/ }).click();
   await a.locator('.copy-status').first().waitFor(T);
   await shot(a, '02-invite-link-created.png');
@@ -147,7 +141,7 @@ await step('bobby opens the invite LINK: no password, signs up, lands straight i
 await step('alice gets the chat with bobby live, nothing to accept', async () => {
   const a = alice.page;
   await a.locator('.conv', { hasText: 'bobby' }).waitFor(T);
-  await a.getByText('bobby joined Commu with your invite. You can chat now.').waitFor(T);
+  await a.getByText('bobby opened your invitation. You can chat now.').waitFor(T);
   if (await a.locator('.requests .req').count()) throw new Error('no request should exist for an invited friend');
   await shot(a, '05-alice-has-chat.png');
 });
@@ -156,7 +150,10 @@ await step('carol signs up with a typed code; alice asks her by exact name; caro
   const a = alice.page, c = carol.page;
   await signUpManual(carol);
   await a.locator('.new-btn').click();
-  await a.getByRole('button', { name: 'Someone already here', exact: true }).click();
+  const dlg = a.getByRole('dialog', { name: 'Add someone' });
+  await dlg.locator('.invite-link').first().waitFor(T); // the link is there at once, nothing to press
+  await shot(a, '05b-add-someone.png');
+  await dlg.getByText('Already on Commu? Add them by username').click();
   await a.getByLabel('Their exact username', { exact: true }).fill('carol');
   await a.getByRole('button', { name: 'Send request' }).click();
   await a.getByText(/Request sent to carol/).waitFor(T);
@@ -167,39 +164,46 @@ await step('carol signs up with a typed code; alice asks her by exact name; caro
   await a.locator('.conv', { hasText: 'carol' }).waitFor(T);
 });
 
-await step('contact link (#add=): signed-in carol opens bobby\'s link and is told the result', async () => {
+/** Opens "Add someone" and returns the invitation link shown there (made at once when none is open). */
+async function linkFrom(page) {
+  await page.locator('.new-btn').click();
+  const dlg = page.getByRole('dialog', { name: 'Add someone' });
+  const link = await readInviteLink(page, dlg);
+  await page.keyboard.press('Escape');
+  return link;
+}
+
+await step('a member opens an invitation link: the chat starts at once, the link is used up', async () => {
   const b = bobby.page, c = carol.page;
-  await b.locator('.new-btn').click();
-  await b.getByRole('button', { name: 'Someone already here', exact: true }).click();
-  await b.locator('details.more summary').click();
-  await b.getByRole('button', { name: 'Create a contact link' }).click();
-  const link = await b.getByLabel('Your contact link', { exact: true }).inputValue();
-  if (!/#add=/.test(link)) throw new Error('contact link format ' + link);
-  await b.keyboard.press('Escape');
-  await c.goto(link);
-  await c.getByRole('dialog', { name: 'Request sent to bobby' }).waitFor(T);
-  if (/#add=/.test(c.url())) throw new Error('the token must be removed from the address bar');
+  const link = await linkFrom(c);
+  await b.goto(link);
+  await b.getByText('You can chat with carol now.').waitFor(T);
+  await b.getByRole('heading', { name: 'carol' }).waitFor(T);
+  if (/#join=/.test(b.url())) throw new Error('the code must leave the address bar');
+  await c.getByText('bobby opened your invitation. You can chat now.').waitFor(T);
+  await c.locator('.conv', { hasText: 'bobby' }).waitFor(T);
+  await b.goto(link); // the same link again: it is used up
+  await b.getByRole('dialog', { name: 'This invitation does not work any more' }).waitFor(T);
+  await b.getByRole('button', { name: 'OK' }).click();
+  const own = await linkFrom(c); // one's own link
+  await c.goto(own);
+  await c.getByRole('dialog', { name: 'This is your own link' }).waitFor(T);
   await c.getByRole('button', { name: 'OK' }).click();
-  await b.locator('.requests .req', { hasText: 'carol wants to chat' }).getByRole('button', { name: 'Decline carol' }).click();
-  await b.locator('.requests .req', { hasText: 'carol' }).waitFor({ state: 'detached', timeout: 15000 });
 });
 
-await step('contact link survives the door and sign-in when you are not signed in yet', async () => {
-  const a = alice.page;
-  await a.locator('.new-btn').click();
-  await a.getByRole('button', { name: 'Someone already here', exact: true }).click();
-  await a.locator('details.more summary').click();
-  await a.getByRole('button', { name: 'Create a contact link' }).click();
-  const link = await a.getByLabel('Your contact link', { exact: true }).inputValue();
-  await a.keyboard.press('Escape');
+await step('already chatting: the link opens the same chat; opened while signed out, it survives the sign-in', async () => {
+  const link = await linkFrom(alice.page);
   const fresh = await person('bobby2');
   const p = fresh.page;
   await p.goto(link);
-  await p.getByRole('heading', { name: 'Enter the access password' }).waitFor(T);
+  await p.getByRole('heading', { name: 'alice invited you to Commu' }).waitFor(T);
+  await p.getByRole('button', { name: 'I already have an account' }).click();
+  await p.getByText('After you sign in, your chat with alice starts.').waitFor(T);
   await signInAs(p, 'bobby');
-  // bobby and alice are already connected, so the honest answer is a plain "already connected" box
-  await p.getByRole('dialog', { name: 'That link did not work' }).getByText(/already connected/i).waitFor(T);
-  await p.getByRole('button', { name: 'OK' }).click();
+  await p.getByText('You already chat with alice. Here is your conversation.').waitFor(T);
+  await p.getByRole('heading', { name: 'alice' }).waitFor(T);
+  await p.waitForTimeout(500);
+  if (await p.locator('.conv', { hasText: 'alice' }).count() !== 1) throw new Error('still one chat with alice');
 });
 
 await step('messages are end-to-end: sent, delivered live, decrypted', async () => {
@@ -452,7 +456,6 @@ await step('a weak password is refused when making an account, with plain words'
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   await p.goto(URL);
-  await door(p);
   await p.getByRole('button', { name: 'I have an invite code' }).click();
   await p.getByLabel('Invite code', { exact: true }).fill('ABCD-EFGH');
   await p.getByLabel('Your name', { exact: true }).fill('weakling');
@@ -543,14 +546,7 @@ await step('phone layout (360px): list, thread, back', async () => {
 
 await step('phone (360px): a friend joins by link, lands in the chat with alice, alice has it on her phone', async () => {
   const a = alice.page;
-  await a.locator('.new-btn').click();
-  const dlg = a.getByRole('dialog', { name: 'Add someone' });
-  // alice already has an open link from before (the first one was used); make a fresh one if the panel offers it
-  const btn = dlg.getByRole('button', { name: /Create an invite link|Make another invite link/ });
-  await btn.click();
-  await dlg.locator('.invite-link').first().waitFor(T);
-  const link = await readInviteLink(a, dlg);
-  await a.keyboard.press('Escape');
+  const link = await linkFrom(a);
 
   const ctx = await browser.newContext({ viewport: { width: 360, height: 740 } });
   const dora = { name: 'dora', page: await ctx.newPage() };
@@ -585,7 +581,7 @@ await step('phone (360px): a friend joins by link, lands in the chat with alice,
 
 await browser.close();
 stop();
-const relevant = problems.filter((p) => !/Failed to load resource.*(401|404|409)/.test(p));
+const relevant = problems.filter((p) => !/Failed to load resource.*(400|401|404|409)/.test(p)); // refusals the steps provoke on purpose
 if (relevant.length) { console.log('\nBROWSER ERRORS:\n  ' + relevant.join('\n  ')); }
 if (failed) console.log('\nSERVER LOG TAIL:\n' + serverLog.split('\n').slice(-15).join('\n'));
 console.log(failed ? `\n${failed} step(s) failed` : '\nALL STEPS PASSED');

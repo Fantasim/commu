@@ -187,3 +187,32 @@ func (s *Server) handleRequestCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	noContent(w)
 }
+
+// handleInviteAccept: a member opens someone's invite link. The chat starts at once (or the existing one opens) and
+// the link is used up (PROTOCOL.md 6.2).
+func (s *Server) handleInviteAccept(w http.ResponseWriter, r *http.Request) {
+	sess := sessionOf(r)
+	convID, inviterID, existed, err := s.st.AcceptInvite(r.Context(), r.PathValue("code"), sess.UserID)
+	switch {
+	case errors.Is(err, store.ErrBadInvite):
+		apiError(w, http.StatusBadRequest, "bad_invite", "This invitation does not work any more. Ask for a new link.")
+		return
+	case errors.Is(err, store.ErrSelf):
+		apiError(w, http.StatusBadRequest, "own_invite", "This is your own invitation link. Send it to the person you want to chat with.")
+		return
+	case err != nil:
+		s.internal(w, "accept invite", err)
+		return
+	}
+	mine, err := s.st.ConversationFor(r.Context(), convID, sess.UserID)
+	if err != nil {
+		s.internal(w, "read conversation", err)
+		return
+	}
+	if !existed {
+		if theirs, err := s.st.ConversationFor(r.Context(), convID, inviterID); err == nil {
+			s.hub.Send(inviterID, map[string]any{"t": "conversation.new", "conversation": theirs, "by": sess.Username})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": mine, "existed": existed})
+}

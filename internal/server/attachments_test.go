@@ -163,7 +163,6 @@ func TestPreviewRefusesInternalAddressesAndNeedsASession(t *testing.T) {
 		}
 	}
 	c := e.newClient()
-	e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"})
 	if code, _ := e.do(c, "GET", "/api/preview?url=https://example.com/", nil); code != 401 {
 		t.Fatalf("previews are for members only: %d", code)
 	}

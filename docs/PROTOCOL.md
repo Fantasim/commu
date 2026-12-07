@@ -161,8 +161,15 @@ DTLS fingerprints (a=fingerprint lines, lowercase hex without colons) joined by 
 
 ## 6. HTTP API
 
-**Invite link format:** `https://<host>/#join=<CODE>`. The fragment never reaches the server; the app reads it, calls
-`POST /api/join`, removes it from the address bar, and opens the "Create your account" view greeting the inviter.
+**One invitation link for everything:** `https://<host>/#join=<CODE>`. There is no site password: an invitation is
+the only way to make an account. The fragment never reaches the server; the app reads it and removes it from the
+address bar, then:
+
+- **no account on this device**: `POST /api/join` (who invited), and the "Create your account" view greets the
+  inviter; creating the account starts the conversation with them (6.1). "I already have an account" signs in, then
+  continues as below;
+- **signed in**: `POST /api/invites/{code}/accept` (6.2) starts the conversation at once, or opens the one that
+  already exists; either way the link is used up. One's own link is refused (`own_invite`) and stays usable.
 
 Mutating requests (POST/PUT/DELETE) must send `Content-Type: application/json` (when they have a body) and the
 header `X-Commu: 1`. Cookies are `HttpOnly; Secure; SameSite=Strict`. Errors: `{"error":"code","message":"..."}`
@@ -172,26 +179,24 @@ with an HTTP status; codes are stable strings the UI maps to plain words.
 
 | Call | Body | Result |
 |---|---|---|
-| `GET /api/state` | | `{gate:bool, user:null\|{id,username}}` (`gate` = site password accepted) |
-| `POST /api/gate` | `{password}` | `204`, sets `commu_gate` (30 days). `401 bad_password`, `429 slow_down` |
-| `POST /api/join` | `{code}` | `200 {inviter}` (`""` when the operator made the code) and a 2-hour `commu_gate`, so an invite link never needs the site password. `400 bad_invite`, `429 slow_down` (10 failures per 15 minutes per IP). Does not sign anyone in |
+| `GET /api/state` | | `{gate:true, user:null\|{id,username}}` (`gate` is always true: kept for old cached pages) |
+| `POST /api/join` | `{code}` | `200 {inviter}` (`""` when the operator made the code). `400 bad_invite`, `429 slow_down` (6.1.1). Does not sign anyone in |
 | `GET /api/kdf?username=` | | `{salt,iter}`; unknown names get a deterministic fake salt (no enumeration) |
-| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass}` | `201 {...me, conversation?}`, signed in, full 30-day `commu_gate`. `conversation` (6.3) is present when the invite was a member's: inviting someone means wanting to talk to them, so the conversation between the new member and the inviter is created with the account, no request to accept. The inviter gets a live `conversation.new` event. `400 bad_invite`, `409 name_taken` |
+| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass}` | `201 {...me, conversation?}`, signed in. `conversation` (6.3) is present when the invite was a member's: inviting someone means wanting to talk to them, so the conversation between the new member and the inviter is created with the account, no request to accept. The inviter gets a live `conversation.new` event. `400 bad_invite`, `409 name_taken` |
 | `POST /api/login` | `{username,auth}` | `200 me` or `401 bad_login` (same for unknown user) |
 | `POST /api/logout` | | `204` |
 | `GET /api/me` | | `me` (signed in) |
 | `POST /api/devices/links` | `{id,auth,wrap}` | `201 {expires_at}` (10 min). Replaces the account's other open device link (3.1) |
 | `DELETE /api/devices/links/{id}` | | `204` |
-| `POST /api/devices/claim` | `{id,auth}` | `200 {...me, wrap_dl}`, signed in, full 30-day `commu_gate` (no site password needed). Single use. `404 bad_device_link`. The account's sockets get `device.linked {label}` |
-| `GET /api/site-password` | | `{password}` (signed in): the access password, so members can find it again in Settings |
+| `POST /api/devices/claim` | `{id,auth}` | `200 {...me, wrap_dl}`, signed in. Single use. `404 bad_device_link`. The account's sockets get `device.linked {label}` |
 
-`me` = `{user:{id,username}, pub, wrap_pass}`. Protected routes need both cookies (`commu_gate`, `commu_session`).
+`me` = `{user:{id,username}, pub, wrap_pass}`. Protected routes need the `commu_session` cookie.
 `register` with a bad invite answers `400 bad_invite` and counts as a failure (6.1.1).
 
 #### 6.1.1 Brute force
 
-Every failed proof is counted in the database (counters survive a restart) per key: the client IP for the site
-password, invite codes, sign-in and device links, and also the username for sign-in. Up to 5 failures are free; the
+Every failed proof is counted in the database (counters survive a restart) per key: the client IP for invite
+codes, sign-in and device links, and also the username for sign-in. Up to 5 failures are free; the
 5th and each later failure lock the key for 1, 2, 4, 8... minutes, up to 24 hours for an IP and 1 hour for a username
 (a cap, so nobody can lock a member out for days). A key forgets its failures after 24 hours without one; a
 successful sign-in clears the username's counter. A locked key answers `429 slow_down` with
@@ -205,9 +210,10 @@ tested. Each failure and each lock is logged with the IP and the kind of check, 
 | `GET /api/invites` | | `[{code,expires_at}]` (own, unused, unexpired) |
 | `POST /api/invites` | | `201 {code,expires_at}` (48 h). `409 invite_limit` at 3 open |
 | `DELETE /api/invites/{code}` | | `204` |
+| `POST /api/invites/{code}/accept` | | `200 {conversation, existed}`: a member opened someone's invitation link. The conversation with the inviter is created (`existed:false`, the inviter gets `conversation.new`) or already existed (`existed:true`); the invite is deleted either way, and any request waiting between the two is settled. `400 own_invite` (one's own link, left in place), `400 bad_invite` (used, expired, or an operator invite, which is for new accounts only) |
 | `POST /api/requests` | `{username}` | `201 {id}`. `404 no_such_user`, `409 already_connected`, `409 already_requested`, `400 self` |
-| `POST /api/links` | | `201 {token,expires_at}` (24 h, single use) |
-| `POST /api/links/redeem` | `{token}` | `201 {id}` (a request to the link's owner) or `404 bad_link` |
+| `POST /api/links` | | `201 {token,expires_at}` (24 h, single use). Old "contact links", no longer offered by the app (invitation links do it) |
+| `POST /api/links/redeem` | `{token}` | `201 {id}` (a request to the link's owner) or `404 bad_link`. Kept so contact links already sent still work |
 | `GET /api/requests` | | `{incoming:[{id,username,at}],outgoing:[{id,username,at}]}` |
 | `POST /api/requests/{id}/accept` | | `200 conversation` (see 6.3) |
 | `POST /api/requests/{id}/decline` | | `204` (the sender is not told) |
@@ -241,7 +247,7 @@ messages have empty `iv`/`ct`).
 | `DELETE /api/sessions/{id}` | `204` (not the current one; use logout) |
 | `GET /api/stats` | `{conversations,messages,bytes,files,file_bytes}` of ciphertext held for the caller |
 | `GET /api/ice` | `{iceServers:[{urls:[...],username,credential}],ttl}` |
-| `GET /healthz` | `ok` (no auth, no gate) |
+| `GET /healthz` | `ok` (no auth) |
 
 ## 7. WebSocket `GET /ws`
 
@@ -281,7 +287,7 @@ Clients are limited to about 300 socket messages per 10 seconds.
 - Membership on every conversation route (a non-member gets `404`, never `403`).
 - Body size limits, per-IP and per-user rate limits, `Origin` check on the socket, CSRF header on mutations.
 - Invites: single use, 48 h, 3 open per member, recorded as `invited_by` for the account created. A member's invite
-  also creates the conversation between the inviter and the new member.
+  starts the conversation with whoever uses it: a new member (with the account) or an existing one (accept).
 - Request flow (reaching an existing member by name or contact link): nothing is shared and no conversation exists
   until the other person accepts.
 - Clear: one transaction deleting all messages of the conversation and inserting the marker; both people are

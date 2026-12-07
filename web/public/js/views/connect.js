@@ -44,7 +44,7 @@ export function inviteBox(inv, { onCancel } = {}) {
     const ok = await copyText(link);
     if (ok) {
       copyLabel.textContent = 'Copied';
-      status.textContent = 'Link copied. Now paste it into a message to your friend.';
+      status.textContent = 'Link copied. Now paste it into a message to the person.';
       setTimeout(() => { copyLabel.textContent = 'Copy link'; }, 2500);
     } else {
       input.focus();
@@ -66,9 +66,9 @@ export function inviteBox(inv, { onCancel } = {}) {
     actions.append(cancel);
   }
   return h('div', { class: 'invite-box' },
-    h('label', { for: id, class: 'label' }, 'Invite link'),
+    h('label', { for: id, class: 'label' }, 'Invitation link'),
     input, actions,
-    h('p', { class: 'invite-note' }, lifeWords(inv.expires_at) + ' Send it only to your friend.'),
+    h('p', { class: 'invite-note' }, lifeWords(inv.expires_at) + ' Send it only to the person you want to chat with.'),
     status);
 }
 
@@ -76,16 +76,21 @@ export function inviteBox(inv, { onCancel } = {}) {
  * All open invites as links, newest first, plus the button to make one. Shows the link the moment it exists.
  * options.createLabel: text of the first button, options.showCancel: show "Cancel invite" on each.
  */
-export function createInvitePanel({ createLabel = 'Create an invite link', showCancel = true } = {}) {
+export function createInvitePanel({ createLabel = 'Create an invite link', showCancel = true, autoCreate = false } = {}) {
   const el = h('div', { class: 'invite-panel stack' });
   const err = errorBox();
   let invites = [];
   let loaded = false;
   let focusNewest = false;
+  let triedAuto = false;
 
   async function load() {
     try { invites = await get('/api/invites'); } catch (e) { invites = []; err.set(plainError(e)); }
     loaded = true;
+    if (autoCreate && !invites.length && !triedAuto) { // nothing to copy yet: make the link right away
+      triedAuto = true;
+      try { await post('/api/invites'); focusNewest = true; invites = await get('/api/invites'); } catch (e) { err.set(plainError(e)); }
+    }
     render();
   }
 
@@ -110,7 +115,7 @@ export function createInvitePanel({ createLabel = 'Create an invite link', showC
     const list = [...invites].sort((a, b) => b.expires_at - a.expires_at);
     for (const inv of list) el.append(inviteBox(inv, showCancel ? { onCancel: (btn) => cancelInvite(inv, btn) } : {}));
     if (loaded && list.length < MAX_INVITES) {
-      const label = list.length ? 'Make another invite link' : createLabel;
+      const label = list.length ? 'Make another link' : createLabel;
       const btn = h('button', { type: 'button', class: 'btn ' + (list.length ? 'btn-ghost' : 'btn-primary btn-big') }, icon('userPlus', 20), label);
       btn.addEventListener('click', () => create(btn));
       el.append(h('div', null, btn));
@@ -127,8 +132,8 @@ export function createInvitePanel({ createLabel = 'Create an invite link', showC
 
   render();
   load();
-  // When a friend uses a link we get a live request; refresh so a used link does not stay on screen.
-  const off = on('requests', () => { if (!el.isConnected) { off(); return; } load(); });
+  // When a friend uses a link the chat appears live; refresh so a used link does not stay on screen.
+  const off = on('invites', () => { if (!el.isConnected) { off(); return; } load(); });
   return { el, reload: load };
 }
 

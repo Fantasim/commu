@@ -1,4 +1,4 @@
-// Door (site password), sign in, create account (from an invite link, or with a typed code), unlock, a device added
+// Sign in, create account (from an invitation link, or with a typed code), unlock, a device added
 // with a QR code, and the "this invite no longer works" screen. No step counters anywhere.
 // Accounts are a name and a password: there is no recovery (PROTOCOL.md 1).
 import * as C from '../crypto.js';
@@ -32,30 +32,6 @@ function heading(title, lead, tip) {
   return h('div', { class: 'stack' },
     h('h1', { class: 'display' }, title),
     lead ? h('p', { class: 'lead' }, lead, tip || null) : null);
-}
-
-/* ---------- the door ---------- */
-
-export function showGate(root, onDone) {
-  const pw = passwordField({ noun: 'password', label: 'Access password', autocomplete: 'off', placeholder: 'Given to you by the person who runs Commu' });
-  const err = errorBox();
-  const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide btn-big' }, 'Continue');
-  const form = h('form', { class: 'stack-lg' }, pw.root, err.el, btn);
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    err.set('');
-    if (!pw.input.value) { err.set('Please type the access password.'); pw.input.focus(); return; }
-    try {
-      await busy(btn, 'Checking...', () => post('/api/gate', { password: pw.input.value }));
-      onDone();
-    } catch (ex) { err.set(plainError(ex)); pw.input.select(); }
-  });
-  clear(root).append(shell(
-    heading('Enter the access password', 'Commu is private. Ask the person who runs it for the password.',
-      help('This password only opens the door. It does not protect your messages: those are locked separately, on your own device, with keys the server never sees.', 'What is the access password?')),
-    form,
-    h('p', { class: 'hint' }, 'Did a friend send you an invite link? Open that link instead. It works without this password.')));
-  pw.input.focus();
 }
 
 /* ---------- invite no longer valid ---------- */

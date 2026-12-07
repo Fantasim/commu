@@ -11,12 +11,11 @@ import (
 
 // Config holds the process settings.
 type Config struct {
-	Addr         string // HTTP listen address, e.g. 127.0.0.1:8090
-	DataDir      string // folder holding commu.db
-	PublicHost   string // e.g. private.arysociety.com, used for the websocket origin check and CSP
-	DevMode      bool   // false = cookies are Secure and the host must match
-	GatePassword string // the shared site password
-	Secret       string // HMAC key for the gate cookie and fake salts (>= 32 chars)
+	Addr       string // HTTP listen address, e.g. 127.0.0.1:8090
+	DataDir    string // folder holding commu.db
+	PublicHost string // e.g. private.arysociety.com, used for the websocket origin check and CSP
+	DevMode    bool   // false = cookies are Secure and the host must match
+	Secret     string // HMAC key for the fake salts of unknown names (>= 32 chars)
 
 	TurnEnable   bool
 	TurnPublicIP string // public IPv4 address relayed candidates advertise
@@ -33,7 +32,6 @@ func Load() (Config, error) {
 		DataDir:      env("COMMU_DATA_DIR", "./data"),
 		PublicHost:   env("COMMU_PUBLIC_HOST", "localhost:8090"),
 		DevMode:      envBool("COMMU_DEV_MODE", false),
-		GatePassword: os.Getenv("COMMU_GATE_PASSWORD"),
 		Secret:       os.Getenv("COMMU_SECRET"),
 		TurnEnable:   envBool("COMMU_TURN_ENABLE", false),
 		TurnPublicIP: os.Getenv("COMMU_TURN_PUBLIC_IP"),
@@ -43,9 +41,6 @@ func Load() (Config, error) {
 		TurnSecret:   os.Getenv("COMMU_TURN_SECRET"),
 	}
 	var errs []string
-	if c.GatePassword == "" {
-		errs = append(errs, "COMMU_GATE_PASSWORD is required")
-	}
 	if len(c.Secret) < 32 {
 		errs = append(errs, "COMMU_SECRET must be at least 32 characters")
 	}

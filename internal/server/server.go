@@ -3,10 +3,6 @@ package server
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -26,9 +21,7 @@ import (
 )
 
 const (
-	gateCookie    = "commu_gate"
 	sessionCookie = "commu_session"
-	gateTTL       = 30 * 24 * time.Hour
 	maxJSONBody   = 64 << 10
 )
 
@@ -64,21 +57,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 
 	mux.HandleFunc("GET /api/state", s.handleState)
-	mux.HandleFunc("POST /api/gate", s.handleGate)
 	mux.HandleFunc("POST /api/join", s.handleJoin)
-	mux.HandleFunc("GET /api/kdf", s.gated(s.handleKdf))
-	mux.HandleFunc("POST /api/register", s.gated(s.handleRegister))
-	mux.HandleFunc("POST /api/login", s.gated(s.handleLogin))
+	mux.HandleFunc("GET /api/kdf", s.handleKdf)
+	mux.HandleFunc("POST /api/register", s.handleRegister)
+	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.authed(s.handleLogout))
 	mux.HandleFunc("GET /api/me", s.authed(s.handleMe))
-	mux.HandleFunc("GET /api/site-password", s.authed(s.handleSitePassword))
 	mux.HandleFunc("POST /api/devices/links", s.authed(s.handleDeviceLinkCreate))
 	mux.HandleFunc("DELETE /api/devices/links/{id}", s.authed(s.handleDeviceLinkDelete))
-	mux.HandleFunc("POST /api/devices/claim", s.handleDeviceClaim) // not gated: the QR code is the way in
+	mux.HandleFunc("POST /api/devices/claim", s.handleDeviceClaim)
 
 	mux.HandleFunc("GET /api/invites", s.authed(s.handleInvites))
 	mux.HandleFunc("POST /api/invites", s.authed(s.handleInviteCreate))
 	mux.HandleFunc("DELETE /api/invites/{code}", s.authed(s.handleInviteDelete))
+	mux.HandleFunc("POST /api/invites/{code}/accept", s.authed(s.handleInviteAccept))
 	mux.HandleFunc("POST /api/requests", s.authed(s.handleRequestCreate))
 	mux.HandleFunc("GET /api/requests", s.authed(s.handleRequests))
 	mux.HandleFunc("POST /api/requests/{id}/accept", s.authed(s.handleRequestAccept))
@@ -165,25 +157,15 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) gated(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.gateOK(r) {
-			apiError(w, http.StatusUnauthorized, "gate", "Enter the access password first.")
-			return
-		}
-		h(w, r)
-	}
-}
-
 func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
-	return s.gated(func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		sess := s.session(r)
 		if sess == nil {
 			apiError(w, http.StatusUnauthorized, "signed_out", "Please sign in.")
 			return
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), sessKey, sess)))
-	})
+	}
 }
 
 func sessionOf(r *http.Request) *store.Session { return r.Context().Value(sessKey).(*store.Session) }
@@ -201,39 +183,6 @@ func (s *Server) session(r *http.Request) *store.Session {
 		return nil
 	}
 	return sess
-}
-
-// ---- gate cookie ----
-
-func (s *Server) gateMAC(exp int64) string {
-	pw := sha256.Sum256([]byte(s.cfg.GatePassword))
-	m := hmac.New(sha256.New, []byte(s.cfg.Secret))
-	m.Write([]byte("gate|" + strconv.FormatInt(exp, 10) + "|"))
-	m.Write(pw[:])
-	return hex.EncodeToString(m.Sum(nil))
-}
-
-func (s *Server) gateOK(r *http.Request) bool {
-	c, err := r.Cookie(gateCookie)
-	if err != nil {
-		return false
-	}
-	parts := strings.Split(c.Value, ".")
-	if len(parts) != 3 || parts[0] != "v1" {
-		return false
-	}
-	exp, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || exp < time.Now().Unix() {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(parts[2]), []byte(s.gateMAC(exp))) == 1
-}
-
-func (s *Server) setGate(w http.ResponseWriter) { s.setGateFor(w, gateTTL) }
-
-func (s *Server) setGateFor(w http.ResponseWriter, ttl time.Duration) {
-	exp := time.Now().Add(ttl).Unix()
-	http.SetCookie(w, s.cookie(gateCookie, "v1."+strconv.FormatInt(exp, 10)+"."+s.gateMAC(exp), ttl))
 }
 
 func (s *Server) cookie(name, value string, ttl time.Duration) *http.Cookie {

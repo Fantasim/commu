@@ -246,3 +246,49 @@ func orderPair(x, y int64) (int64, int64) {
 	}
 	return y, x
 }
+
+// AcceptInvite is a member (already with an account) opening an invite link: the conversation with the inviter is
+// created at once and the invite is removed. When they already have a conversation, the invite is just removed and
+// existed is true. Opening one's own invite is ErrSelf and leaves it in place; an operator invite (no inviter) is only
+// for new accounts, so it is ErrBadInvite here.
+func (s *Store) AcceptInvite(ctx context.Context, code string, userID int64) (convID string, inviterID int64, existed bool, err error) {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	err = withTx(ctx, s.db, func(tx *sql.Tx) error {
+		var by sql.NullInt64
+		var expires int64
+		var used sql.NullInt64
+		e := tx.QueryRowContext(ctx, `SELECT created_by, expires_at, used_at FROM invites WHERE code = ?`, code).Scan(&by, &expires, &used)
+		if errors.Is(e, sql.ErrNoRows) || (e == nil && (used.Valid || expires < nowMs() || !by.Valid)) {
+			return ErrBadInvite
+		}
+		if e != nil {
+			return fmt.Errorf("read invite: %w", e)
+		}
+		inviterID = by.Int64
+		if inviterID == userID {
+			return ErrSelf
+		}
+		a, b := orderPair(inviterID, userID)
+		e = tx.QueryRowContext(ctx, `SELECT id FROM conversations WHERE user_a = ? AND user_b = ?`, a, b).Scan(&convID)
+		switch {
+		case e == nil:
+			existed = true
+		case errors.Is(e, sql.ErrNoRows):
+			convID = randToken(16)
+			if _, e := tx.ExecContext(ctx, `INSERT INTO conversations (id, user_a, user_b, created_at) VALUES (?,?,?,?)`, convID, a, b, nowMs()); e != nil {
+				return fmt.Errorf("insert conversation: %w", e)
+			}
+		default:
+			return fmt.Errorf("find conversation: %w", e)
+		}
+		// Any request still waiting between the two is settled by this.
+		if _, e := tx.ExecContext(ctx, `DELETE FROM requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)`, inviterID, userID, userID, inviterID); e != nil {
+			return fmt.Errorf("settle requests: %w", e)
+		}
+		if _, e := tx.ExecContext(ctx, `DELETE FROM invites WHERE code = ?`, code); e != nil {
+			return fmt.Errorf("remove invite: %w", e)
+		}
+		return nil
+	})
+	return
+}

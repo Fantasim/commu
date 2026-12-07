@@ -474,6 +474,16 @@ export async function cancelRequest(id) {
   await refreshRequests();
 }
 
+/** Opening someone's invitation link while signed in (PROTOCOL.md 6.2). -> { conv, existed } */
+export async function acceptInvite(code) {
+  const res = await post('/api/invites/' + encodeURIComponent(code) + '/accept');
+  await adopt(res.conversation);
+  await refreshRequests();
+  emit('convs');
+  if (!res.existed) play('connected');
+  return { conv: S.convs.get(res.conversation.id), existed: !!res.existed };
+}
+
 export async function acceptRequest(id) {
   const conv = await post('/api/requests/' + id + '/accept');
   await adopt(conv);
@@ -572,8 +582,9 @@ export function startLive() {
         case 'conversation.new': // someone joined with my invite link: the chat with them is ready
           if (ev.conversation) await adopt(ev.conversation);
           emit('convs');
+          emit('invites'); // that link is used up
           play('connected');
-          toast((ev.by || 'Your friend') + ' joined Commu with your invite. You can chat now.');
+          toast((ev.by || 'Your friend') + ' opened your invitation. You can chat now.');
           break;
         case 'receipt': onReceipt(ev); break;
         default:

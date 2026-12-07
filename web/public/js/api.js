@@ -12,6 +12,7 @@ const PLAIN = {
   bad_password: 'That password is not right.',
   slow_down: 'Too many tries. Please wait a few minutes, then try again.',
   bad_login: 'The name or password is not right.',
+  own_invite: 'This is your own invitation link. Send it to the person you want to chat with.',
   bad_device_link: 'This code does not work any more: it works once, for 10 minutes. Make a new one on your other device.',
   bad_invite: 'This invite has expired or was already used. Ask your friend for a new one.',
   name_taken: 'That name is already taken. Please pick another one.',
@@ -50,7 +51,7 @@ let unauthorizedHook = null;
 export function onUnauthorized(fn) { unauthorizedHook = fn; }
 
 // Routes where a 401 is an answer, not a lost session.
-const OPEN_ROUTES = /^\/api\/(gate|login|register|kdf|state|devices\/claim)/;
+const OPEN_ROUTES = /^\/api\/(login|register|kdf|state|join|devices\/claim)/;
 
 export async function api(method, path, body) {
   const headers = { 'X-Commu': '1' };

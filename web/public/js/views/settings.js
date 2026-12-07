@@ -1,4 +1,4 @@
-// Settings: text size, invites, devices (and adding one with a QR code), site password, history, password note, lock and sign out.
+// Settings: text size, sounds, invites, devices (and adding one with a QR code), history, password note, lock and sign out.
 import { h, icon, clear, copyText, fmtBytes, fmtExpiry, fmtTime } from '../dom.js';
 import { get, post, del, plainError } from '../api.js';
 import { S, clearAll } from '../store.js';
@@ -73,22 +73,6 @@ export function createSettings({ onLock, onSignOut }) {
   const addDevice = h('button', { type: 'button', class: 'btn btn-primary' }, icon('device', 18), 'Add a phone or tablet');
   addDevice.addEventListener('click', () => openAddDevice({ onLinked: loadSessions }));
 
-  /* site password: shown on request, so members can find it again */
-  const sitePw = h('span', { class: 'mono site-pw' }, '••••••••••');
-  const showPw = h('button', { type: 'button', class: 'btn btn-ghost small' }, icon('eye', 18), 'Show');
-  const copyPw = h('button', { type: 'button', class: 'btn btn-ghost small', hidden: true }, icon('copy', 18), 'Copy');
-  let sitePassword = '';
-  showPw.addEventListener('click', async () => {
-    if (sitePassword) { sitePassword = ''; sitePw.textContent = '••••••••••'; showPw.lastChild.textContent = 'Show'; copyPw.hidden = true; return; }
-    try {
-      sitePassword = (await get('/api/site-password')).password;
-      sitePw.textContent = sitePassword;
-      showPw.lastChild.textContent = 'Hide';
-      copyPw.hidden = false;
-    } catch (e) { toast(plainError(e), 'error'); }
-  });
-  copyPw.addEventListener('click', async () => toast((await copyText(sitePassword)) ? 'Site password copied.' : 'Select it and copy it by hand.'));
-
   /* history */
   const stats = h('p', { class: 'muted' }, 'Counting...');
   async function loadStats() {
@@ -116,18 +100,14 @@ export function createSettings({ onLock, onSignOut }) {
       section('Text size', h('p', { class: 'muted' }, 'Makes every word in Commu bigger. Saved on this device.'), sizeGroup),
       section('Sounds', h('p', { class: 'muted' }, 'A short sound when you send a message, when it arrives and is read, when a message comes in, and when a new chat starts. Saved on this device.'),
         soundGroup, h('div', null, tryBtn)),
-      section('Invite a friend',
+      section('Invite someone',
         h('div', { class: 'card-sub' }, labelWithHelp('Invite links',
-          'Send the link to a friend. It works once and expires after 48 hours. Any member can invite. Your friend does not need the site password: the link lets them in, and you both have to accept each other before a chat opens. You can have up to 3 open links at a time. Only invite people you trust.', 'About invite links')),
+          'Send the link to a friend. When they open it, your chat starts: they make an account if they do not have one yet. It works once and expires after 48 hours. You can have up to 3 open links at a time. Only invite people you trust.', 'About invite links')),
         invites.el),
       section('Your devices',
         h('div', { class: 'card-sub' }, labelWithHelp('Signed in on',
           'Every device where you are signed in, with your whole history. To add a phone or tablet without typing anything on it, press "Add a phone or tablet" and scan the code with its camera. You can also simply sign in there with your name and password.', 'About devices')),
         sessionList, h('div', null, addDevice)),
-      section('Site password',
-        h('div', { class: 'card-sub' }, labelWithHelp('The door password',
-          'Friends who open Commu without an invite link need this password to reach the sign-in page. It only opens the door: it does not open anyone\'s chats. The person who runs Commu can change it on the server.', 'About the site password')),
-        h('div', { class: 'row site-pw-row' }, sitePw, showPw, copyPw)),
       section('Your history',
         h('div', { class: 'card-sub' }, labelWithHelp('Stored on the server',
           'The server holds your messages only as locked data. It cannot read them. Clearing a conversation erases it for both people.', 'About stored history')),

@@ -124,8 +124,6 @@ func TestRevokedSessionIsKicked(t *testing.T) {
 	e := newEnv(t)
 	a := e.register("alice", e.operatorInvite())
 	// A second session for the same person.
-	a2 := e.newClient()
-	e.do(a2, "POST", "/api/gate", map[string]string{"password": "door-pass"})
 	u, _ := e.st.UserByID(context.Background(), a.id)
 	_ = u
 	tok, err := e.st.CreateSession(context.Background(), a.id, "Test")

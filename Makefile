@@ -13,7 +13,7 @@ build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS)' -o commu-linux-amd64 ./cmd/commu
 
 dev: build
-	COMMU_DEV_MODE=true COMMU_DATA_DIR=./data COMMU_GATE_PASSWORD=dev COMMU_SECRET=dev-secret-dev-secret-dev-secret-0000 ./commu
+	COMMU_DEV_MODE=true COMMU_DATA_DIR=./data COMMU_SECRET=dev-secret-dev-secret-dev-secret-0000 ./commu
 
 test:
 	go vet ./...

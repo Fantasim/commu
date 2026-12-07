@@ -9,7 +9,7 @@ browser client embedded. Production: https://private.arysociety.com (see `deploy
 
 ```bash
 make test        # vet, Go tests with the race detector, crypto tests
-make dev         # local server on 127.0.0.1:8090 (site password "dev")
+make dev         # local server on 127.0.0.1:8090 (first account: run ./commu invite)
 node e2e/e2e.mjs # two real browsers against a real server, with a video call (needs ./commu built)
 ./deploy/deploy.sh
 ```

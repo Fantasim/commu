@@ -57,25 +57,27 @@ func TestLockDurationGrowsAndIsCapped(t *testing.T) {
 
 func TestLockoutSurvivesRestartAndSaysHowLong(t *testing.T) {
 	e := newEnv(t)
+	e.register("alice", e.operatorInvite())
 	c := e.newClient()
-	for i := 0; i < 5; i++ {
-		if code, _, _ := e.doFrom(c, "203.0.113.7", "POST", "/api/gate", map[string]string{"password": "nope"}); code != 401 {
+	for i := 0; i < 5; i++ { // five different names, one IP: the IP is locked
+		name := "nobody" + itoa(int64(i))
+		if code, _, _ := e.doFrom(c, "203.0.113.7", "POST", "/api/login", map[string]string{"username": name, "auth": rnd(32)}); code != 401 {
 			t.Fatalf("failure %d: %d", i, code)
 		}
 	}
-	// A brand-new server on the same database (a restart) still refuses, even the right password.
-	cfg := config.Config{GatePassword: "door-pass", Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test"}
+	// A brand-new server on the same database (a restart) still refuses that IP.
+	cfg := config.Config{Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test"}
 	srv := New(cfg, e.st, fstest.MapFS{"index.html": {Data: []byte("x")}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 	e2 := &env{t: t, ts: ts, st: e.st, srv: srv}
-	code, hdr, body := e2.doFrom(c, "203.0.113.7", "POST", "/api/gate", map[string]string{"password": "door-pass"})
+	code, hdr, body := e2.doFrom(c, "203.0.113.7", "POST", "/api/login", map[string]string{"username": "alice", "auth": rnd(32)})
 	if code != 429 || hdr.Get("Retry-After") == "" || !strings.Contains(string(body), `"retry_after":`) {
 		t.Fatalf("expected 429 with retry_after after restart, got %d %v %s", code, hdr, body)
 	}
 	// Another IP is not affected.
-	if code, _, _ := e2.doFrom(c, "203.0.113.8", "POST", "/api/gate", map[string]string{"password": "door-pass"}); code != 204 {
-		t.Fatalf("other IP must pass: %d", code)
+	if code, _, _ := e2.doFrom(c, "203.0.113.8", "POST", "/api/login", map[string]string{"username": "alice", "auth": rnd(32)}); code != 401 {
+		t.Fatalf("other IP must still be checked: %d", code)
 	}
 }
 
@@ -83,7 +85,6 @@ func TestLoginLocksTheNameAcrossIPsAndSuccessClearsIt(t *testing.T) {
 	e := newEnv(t)
 	e.register("alice", e.operatorInvite())
 	c := e.newClient()
-	e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"})
 	// 5 wrong guesses from 5 different IPs: the name is locked, whatever the IP.
 	for i := 0; i < 5; i++ {
 		ip := "198.51.100." + itoa(int64(10+i))
@@ -167,19 +168,14 @@ func TestDeviceLinkCancelAndReplace(t *testing.T) {
 	}
 }
 
-func TestMeAndSitePasswordNeedASession(t *testing.T) {
+func TestMeNeedsASession(t *testing.T) {
 	e := newEnv(t)
 	a := e.register("alice", e.operatorInvite())
 	if code, body := a.do("GET", "/api/me", nil); code != 200 || !strings.Contains(string(body), `"wrap_pass"`) {
 		t.Fatalf("me: %d %s", code, body)
 	}
-	if code, body := a.do("GET", "/api/site-password", nil); code != 200 || !strings.Contains(string(body), `"door-pass"`) {
-		t.Fatalf("site password: %d %s", code, body)
-	}
-	c := e.newClient()
-	e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"})
-	if code, _ := e.do(c, "GET", "/api/site-password", nil); code != 401 {
-		t.Fatalf("only members may read it, got %d", code)
+	if code, _ := e.do(e.newClient(), "GET", "/api/me", nil); code != 401 {
+		t.Fatalf("only members: %d", code)
 	}
 }
 

@@ -102,7 +102,7 @@ export function mountShell(root, { onLock, onSignOut }) {
     return menu({
       iconName: 'more', ariaLabel: 'Menu', className: 'icon-btn',
       items: [
-        { label: 'Invite a friend', icon: 'userPlus', onSelect: () => openNewConversation({ tab: 'invite' }) },
+        { label: 'Add someone', icon: 'userPlus', onSelect: () => openNewConversation() },
         { label: 'Settings', icon: 'gear', onSelect: openSettings },
         { label: 'Text size', icon: 'text', submenu: sizeItems() },
         { label: 'How is this private?', icon: 'shield', onSelect: () => window.open('/security.html', '_blank', 'noopener') },

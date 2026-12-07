@@ -3,13 +3,11 @@ package server
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"commu/internal/store"
 )
@@ -60,39 +58,16 @@ func validB64(s string, max int) bool {
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	out := struct {
-		Gate bool      `json:"gate"`
+		Gate bool      `json:"gate"` // always true: there is no site password any more (kept for old cached pages)
 		User *userJSON `json:"user"`
-	}{}
-	if out.Gate = s.gateOK(r); out.Gate {
-		if sess := s.session(r); sess != nil {
-			out.User = &userJSON{ID: sess.UserID, Username: sess.Username}
-		}
+	}{Gate: true}
+	if sess := s.session(r); sess != nil {
+		out.User = &userJSON{ID: sess.UserID, Username: sess.Username}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) handleGate(w http.ResponseWriter, r *http.Request) {
-	if s.locked(w, r, ipLock(r)) {
-		return
-	}
-	var body struct {
-		Password string `json:"password"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	a, b := sha256.Sum256([]byte(body.Password)), sha256.Sum256([]byte(s.cfg.GatePassword))
-	if subtle.ConstantTimeCompare(a[:], b[:]) != 1 {
-		s.failed(r, "site password", ipLock(r))
-		apiError(w, http.StatusUnauthorized, "bad_password", "That password is not right.")
-		return
-	}
-	s.setGate(w)
-	noContent(w)
-}
-
-// handleJoin turns a valid invite code into entry through the door (a short gate cookie), so a friend who follows
-// an invite link never has to know or type the site password. It reveals only who invited them.
+// handleJoin checks an invite code from a link and says who sent it (nothing else), so the page can greet the friend.
 func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if s.locked(w, r, ipLock(r)) {
 		return
@@ -113,7 +88,6 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "invite info", err)
 		return
 	}
-	s.setGateFor(w, 2*time.Hour)
 	writeJSON(w, http.StatusOK, map[string]string{"inviter": inviter})
 }
 
@@ -194,7 +168,6 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !s.startSession(w, r, u.ID) {
 		return
 	}
-	s.setGate(w) // they are a member now: the full-length door cookie
 	out := struct {
 		meJSON
 		// The conversation with the member who invited them: it exists from the start, ready to chat.
@@ -261,11 +234,6 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, me(u))
-}
-
-// handleSitePassword lets a signed-in member read the access password again (it only opens the door, never an account).
-func (s *Server) handleSitePassword(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"password": s.cfg.GatePassword})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

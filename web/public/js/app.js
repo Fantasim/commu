@@ -1,10 +1,10 @@
-// Entry point: decides which screen to show (gate, sign-in, unlock, chat) and wires the pieces together.
+// Entry point: decides which screen to show (sign-in, unlock, chat) and wires the pieces together.
 import { get, post, onUnauthorized, plainError, ApiError } from './api.js';
 import { loadIdentity, clearIdentity } from './keystore.js';
-import { S, resetState, loadAll, startLive, stopLive, on } from './store.js';
+import { S, resetState, loadAll, startLive, stopLive, on, acceptInvite } from './store.js';
 import { h, clear } from './dom.js';
-import { toast } from './ui.js';
-import { showGate, showAuth, showUnlock, showBadInvite, claimDevice, showDeviceLinking, showBadDeviceLink } from './views/auth.js';
+import { toast, infoDialog } from './ui.js';
+import { showAuth, showUnlock, showBadInvite, claimDevice, showDeviceLinking, showBadDeviceLink } from './views/auth.js';
 import { mountShell } from './views/chat.js';
 import { mountCallUi } from './views/call.js';
 import { redeemAndTell } from './views/newconv.js';
@@ -86,24 +86,38 @@ async function openDevice(secret) {
   toast('This device is connected. Welcome, ' + ctx.user.username + '.');
 }
 
-/** Opens the "create your account" screen for an invite code. Returns true when it showed a screen. */
-async function openInvite(code, fromLink) {
+/** Checks an invitation link with the server. Returns { code, inviter } or null after showing why it does not work. */
+async function checkInvite(code) {
   try {
     const r = await post('/api/join', { code });
-    stripHash();
     const invite = { code, inviter: r.inviter || '' };
     keep(INVITE_KEY, JSON.stringify(invite));
-    showAuth(root, { mode: 'invite', invite, onSignedIn: start });
-    return true;
+    return invite;
   } catch (e) {
-    if (e instanceof ApiError && e.code === 'bad_invite') {
-      stripHash();
-      forget(INVITE_KEY);
-      showBadInvite(root, () => boot());
-      return true;
-    }
-    if (fromLink) { showOffline(e); return true; }
-    return false; // a remembered invite we could not check: fall back to the normal door
+    forget(INVITE_KEY);
+    if (e instanceof ApiError && e.code === 'bad_invite') showBadInvite(root, () => boot());
+    else showOffline(e);
+    return null;
+  }
+}
+
+function rememberedInvite() {
+  try { return JSON.parse(recall(INVITE_KEY) || 'null'); } catch (e) { return null; }
+}
+
+/** Signed in with an invitation link in hand: the chat starts (or the existing one opens), the link is used up. */
+async function useInvite(invite) {
+  forget(INVITE_KEY);
+  try {
+    const { conv, existed } = await acceptInvite(invite.code);
+    openConv(conv.id);
+    toast(existed ? 'You already chat with ' + conv.peer.username + '. Here is your conversation.' : 'You can chat with ' + conv.peer.username + ' now.');
+  } catch (e) {
+    const own = e instanceof ApiError && e.code === 'own_invite';
+    await infoDialog({
+      title: own ? 'This is your own link' : 'This invitation does not work any more',
+      message: own ? 'Send it to the person you want to chat with. When they open it, your chat starts.' : plainError(e)
+    });
   }
 }
 
@@ -119,6 +133,7 @@ async function start(ctx) {
   S.me = ctx.user;
   S.pub = ctx.pub;
   S.priv = ctx.priv;
+  const invite = ctx.conversation ? null : rememberedInvite(); // a new account already has its chat
   forget(INVITE_KEY);
   try {
     await loadAll();
@@ -137,11 +152,14 @@ async function start(ctx) {
   if (ctx.conversation && S.convs.has(ctx.conversation.id)) {
     openConv(ctx.conversation.id);
     toast('You\'re in. Say hello to ' + ctx.conversation.peer.username + '.');
+  } else if (invite) {
+    await useInvite(invite);
   }
 }
 
 async function boot() {
   const { join, device } = readHash();
+  if (join) stripHash();
   let st;
   try { st = await get('/api/state'); } catch (e) { showOffline(e); return; }
   if (device) {
@@ -149,17 +167,23 @@ async function boot() {
     if (id && id.username === st.user.username && id.priv) toast('This device is already signed in as ' + st.user.username + '.');
     else { await openDevice(device); return; }
   }
-  if (!st.user) {
-    let remembered = '';
-    try { remembered = (JSON.parse(recall(INVITE_KEY) || 'null') || {}).code || ''; } catch (e) { remembered = ''; }
-    const code = join || remembered;
-    if (code && await openInvite(code, !!join)) return;
-  } else {
-    forget(INVITE_KEY);
-    if (join) { stripHash(); toast('You already have an account here, so you do not need that invite link.'); }
+  // One invitation link for everything (PROTOCOL.md 6): checked now, used once the person is signed in.
+  let invite = rememberedInvite();
+  if (join && st.user) { // signed in: the app stays, and any problem with the link is told in a message box
+    invite = { code: join, inviter: '' };
+    keep(INVITE_KEY, JSON.stringify(invite));
+  } else if (join) {
+    invite = await checkInvite(join);
+    if (!invite) return;
   }
-  if (!st.gate) { showGate(root, boot); return; }
   if (!st.user) {
+    if (invite) {
+      showAuth(root, {
+        mode: 'invite', invite, onSignedIn: start,
+        notice: invite.inviter ? 'After you sign in, your chat with ' + invite.inviter + ' starts.' : ''
+      });
+      return;
+    }
     showAuth(root, {
       onSignedIn: start,
       notice: pendingAdd ? 'After you sign in, we will send your request to the person who shared the link with you.' : ''

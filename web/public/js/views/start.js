@@ -17,25 +17,23 @@ export function createStartCard(kind = startKind()) {
       h('h1', null, 'Pick a conversation'),
       h('p', { class: 'lead-text' }, 'Choose a friend on the left to read and write messages.'),
       h('div', { class: 'row center-row' },
-        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => openNewConversation({ tab: 'invite' }) }, icon('userPlus', 18), 'Invite a friend'),
-        h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => openNewConversation({ tab: 'friend' }) }, 'Chat with someone already here')));
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => openNewConversation() }, icon('userPlus', 18), 'Add someone')));
   }
 
   const head = [
     h('span', { class: 'brand-mark big' }, icon('lock', 36)),
     h('h1', null, 'Welcome to Commu'),
-    h('p', { class: 'lead-text' }, 'A private chat for friends. Bring a friend in, or find someone who is already here.')
+    h('p', { class: 'lead-text' }, 'A private chat for friends. Send someone your invitation link to start chatting.')
   ];
 
-  const invite = createInvitePanel({ createLabel: 'Invite a friend' });
+  const invite = createInvitePanel({ createLabel: 'Make an invitation link' });
   const friend = usernameRequestForm();
   return h('div', { class: 'start' }, ...head,
     h('section', { class: 'start-action' },
-      h('h2', null, 'Invite a friend'),
-      h('p', { class: 'muted' }, 'Make a link and send it to your friend. They open it to join Commu.'),
+      h('h2', null, 'Invite someone'),
+      h('p', { class: 'muted' }, 'Make a link and send it to the person. When they open it, your chat starts, even if they do not have an account yet.'),
       invite.el),
-    h('section', { class: 'start-action' },
-      h('h2', null, 'Chat with someone already here'),
-      h('p', { class: 'muted' }, 'If they already use Commu, type their exact username.'),
-      friend.el));
+    h('details', { class: 'more start-more' },
+      h('summary', null, 'Already on Commu? Add them by username'),
+      h('div', { class: 'stack more-body' }, friend.el)));
 }
