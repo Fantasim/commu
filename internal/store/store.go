@@ -60,8 +60,10 @@ func Open(dir string) (*Store, error) {
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "attachments"), 0o700); err != nil {
-		return nil, fmt.Errorf("create attachments dir: %w", err)
+	for _, sub := range []string{"attachments", "avatars"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			return nil, fmt.Errorf("create %s dir: %w", sub, err)
+		}
 	}
 	s := &Store{db: db, dir: dir}
 	if err := s.migrate(); err != nil {

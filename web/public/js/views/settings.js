@@ -7,6 +7,8 @@ import { goList } from '../router.js';
 import { createInvitePanel } from './connect.js';
 import { openAddDevice } from './adddevice.js';
 import { notificationSection } from './notifyui.js';
+import { myAvatar, setMyAvatar, clearMyAvatar } from '../profile.js';
+import { on } from '../store.js';
 import { SIZES, getTextSize, setTextSize, getSounds, setSounds } from '../prefs.js';
 import { play } from '../sounds.js';
 
@@ -28,6 +30,33 @@ export function createSettings({ onLock, onSignOut }) {
     }
   }
   renderSizes();
+
+  /* my picture */
+  const picBox = h('div', { class: 'pic-row' });
+  const picInput = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  function renderPic() {
+    const choose = h('button', { type: 'button', class: 'btn btn-primary' }, icon('image', 18), S.myAvatar ? 'Change picture' : 'Choose a picture');
+    choose.addEventListener('click', () => picInput.click());
+    const kids = [myAvatar('xl'), h('div', { class: 'stack' }, h('div', { class: 'row' }, choose), picInput)];
+    if (S.myAvatar) {
+      const rm = h('button', { type: 'button', class: 'btn btn-ghost' }, 'Remove');
+      rm.addEventListener('click', async () => {
+        try { await busy(rm, 'Removing...', clearMyAvatar); toast('Your picture was removed.'); } catch (e) { toast(plainError(e), 'error'); }
+      });
+      kids[1].firstChild.append(rm);
+    }
+    picBox.replaceChildren(...kids);
+  }
+  picInput.addEventListener('change', async () => {
+    const f = picInput.files[0];
+    picInput.value = '';
+    if (!f) return;
+    const btn = picBox.querySelector('.btn-primary');
+    try { await busy(btn, 'Saving...', () => setMyAvatar(f)); toast('Your picture is saved.'); }
+    catch (e) { toast(e && e.message === 'picture_too_big' ? 'That picture could not be made small enough. Try another one.' : plainError(e), 'error'); }
+  });
+  renderPic();
+  const offMe = on('me', renderPic);
 
   /* sounds */
   const soundGroup = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Sounds' });
@@ -99,6 +128,10 @@ export function createSettings({ onLock, onSignOut }) {
     h('header', { class: 'pane-head' }, back, h('h1', null, 'Settings')),
     h('div', { class: 'pane-scroll' },
       section('Text size', h('p', { class: 'muted' }, 'Makes every word in Commu bigger. Saved on this device.'), sizeGroup),
+      section('Your picture',
+        h('div', { class: 'card-sub' }, labelWithHelp('Seen by the people you chat with',
+          'Your picture is locked like your photos: only the people you have a conversation with can see it, not the server. It is made square and small before it is sent.', 'About your picture')),
+        picBox),
       section('Notifications', notificationSection()),
       section('Sounds', h('p', { class: 'muted' }, 'A short sound when you send a message, when it arrives and is read, when a message comes in, and when a new chat starts. Saved on this device.'),
         soundGroup, h('div', null, tryBtn)),
@@ -128,5 +161,5 @@ export function createSettings({ onLock, onSignOut }) {
   );
   loadSessions();
   loadStats();
-  return { el, destroy() {} };
+  return { el, destroy() { offMe(); } };
 }

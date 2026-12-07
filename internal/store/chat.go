@@ -19,8 +19,15 @@ type Message struct {
 
 // Peer is the other person in a conversation.
 type Peer struct {
-	Username string `json:"username"`
-	Pub      string `json:"pub"`
+	Username string     `json:"username"`
+	Pub      string     `json:"pub"`
+	Avatar   *AvatarRef `json:"avatar,omitempty"`
+}
+
+// AvatarRef is a profile picture as one person may see it: the encrypted file and its key wrapped for them.
+type AvatarRef struct {
+	ID   string `json:"id"`
+	Wrap string `json:"wrap"`
 }
 
 // Conversation is a conversation as seen by one member.
@@ -34,6 +41,8 @@ type Conversation struct {
 	PeerDelivered int64 `json:"peer_delivered"`
 	PeerRead      int64 `json:"peer_read"`
 	PeerID        int64 `json:"-"`
+	// MyWrap is false when the caller has a picture but has not wrapped its key for this conversation yet.
+	MyWrap bool `json:"my_wrap"`
 }
 
 // Conversations lists the user's conversations, newest activity first.
@@ -69,6 +78,9 @@ WHERE c.user_a = ?1 OR c.user_b = ?1`, userID)
 			return nil, err
 		}
 		out[i].Last = m
+	}
+	if err := s.FillAvatars(ctx, out, userID); err != nil {
+		return nil, err
 	}
 	sortByActivity(out)
 	return out, nil

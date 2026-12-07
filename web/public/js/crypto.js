@@ -232,6 +232,26 @@ export async function decryptFile(blob, keyB64) {
   return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: ATT_AAD }, key, data.subarray(12)));
 }
 
+/* ---------- profile pictures (PROTOCOL.md 4.3) ---------- */
+
+/** The key a member's devices share with themselves: ECDH with their own key pair. */
+export const selfKey = (privateKey, pubB64) => deriveConvKey(privateKey, pubB64, 'commu/v1/self');
+const avatarAad = (scope, owner) => 'commu/v1/avatar-key|' + scope + '|' + owner;
+
+/** Locks a picture key (b64u, 32 bytes) for a conversation (scope = conv id) or for oneself (scope = 'self'). */
+export async function wrapAvatarKey(key, rawKeyB64, scope, owner) {
+  const env = await seal(key, unb64u(rawKeyB64), avatarAad(scope, owner));
+  return env.iv + '.' + env.ct;
+}
+
+export async function unwrapAvatarKey(key, wrap, scope, owner) {
+  const [iv, ct] = String(wrap).split('.');
+  if (!iv || !ct) throw new Error('bad_wrap');
+  const raw = await open(key, { iv, ct }, avatarAad(scope, owner));
+  if (raw.length !== 32) throw new Error('bad_wrap');
+  return b64u(raw);
+}
+
 /* ---------- safety number and call code ---------- */
 
 /** 12 groups of 5 digits, identical for both people. Pass the two b64u public keys in any order. */

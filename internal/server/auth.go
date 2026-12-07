@@ -25,13 +25,24 @@ type userJSON struct {
 }
 
 type meJSON struct {
-	User     userJSON `json:"user"`
-	Pub      string   `json:"pub"`
-	WrapPass string   `json:"wrap_pass"`
+	User     userJSON    `json:"user"`
+	Pub      string      `json:"pub"`
+	WrapPass string      `json:"wrap_pass"`
+	Avatar   *selfAvatar `json:"avatar,omitempty"`
+}
+
+// selfAvatar is the member's own picture: the encrypted file and its key wrapped for their own devices.
+type selfAvatar struct {
+	ID   string `json:"id"`
+	Self string `json:"self"`
 }
 
 func me(u *store.User) meJSON {
-	return meJSON{User: userJSON{ID: u.ID, Username: u.Username}, Pub: u.Pub, WrapPass: u.WrapPass}
+	m := meJSON{User: userJSON{ID: u.ID, Username: u.Username}, Pub: u.Pub, WrapPass: u.WrapPass}
+	if u.AvatarID.Valid && u.AvatarSelf.Valid {
+		m.Avatar = &selfAvatar{ID: u.AvatarID.String, Self: u.AvatarSelf.String}
+	}
+	return m
 }
 
 type kdfJSON struct {
@@ -174,10 +185,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Conversation *store.Conversation `json:"conversation,omitempty"`
 	}{meJSON: me(u)}
 	if u.ConvID != "" && u.InvitedBy.Valid {
-		if mine, err := s.st.ConversationFor(r.Context(), u.ConvID, u.ID); err == nil {
+		if mine, err := s.convView(r.Context(), u.ConvID, u.ID); err == nil {
 			out.Conversation = mine
 		}
-		if theirs, err := s.st.ConversationFor(r.Context(), u.ConvID, u.InvitedBy.Int64); err == nil {
+		if theirs, err := s.convView(r.Context(), u.ConvID, u.InvitedBy.Int64); err == nil {
 			s.hub.Send(u.InvitedBy.Int64, map[string]any{"t": "conversation.new", "conversation": theirs, "by": u.Username})
 			s.notify(u.InvitedBy.Int64, notice{Kind: "chat", Conv: u.ConvID})
 		}

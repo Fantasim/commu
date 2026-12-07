@@ -18,6 +18,7 @@ export const S = {
   online: new Set(),
   route: { name: 'chat', conv: null },
   viewing: null,       // conversation id currently on screen (thread or in-call chat)
+  myAvatar: null,      // { id, key } of my profile picture (PROTOCOL.md 4.3)
 };
 
 const bus = new EventTarget();
@@ -34,6 +35,7 @@ export function resetState() {
   S.requests = { incoming: [], outgoing: [] };
   S.route = { name: 'chat', conv: null };
   S.viewing = null;
+  S.myAvatar = null;
   document.title = 'Commu';
 }
 
@@ -587,6 +589,15 @@ export function startLive() {
           toast((ev.by || 'Your friend') + ' opened your invitation. You can chat now.');
           break;
         case 'receipt': onReceipt(ev); break;
+        case 'avatar': { // the peer's picture changed (or was removed)
+          const conv = S.convs.get(ev.conv);
+          if (conv) {
+            conv.peer.avatar = ev.avatar && ev.avatar.id && ev.avatar.wrap ? { id: ev.avatar.id, wrap: ev.avatar.wrap } : null;
+            emit('conv:' + conv.id, { type: 'avatar' });
+            emit('convs');
+          }
+          break;
+        }
         default:
           if (typeof ev.t === 'string' && ev.t.startsWith('call.')) emit('call', ev);
       }

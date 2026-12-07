@@ -145,12 +145,12 @@ func (s *Server) handleRequestAccept(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "accept request", err)
 		return
 	}
-	mine, err := s.st.ConversationFor(r.Context(), convID, sess.UserID)
+	mine, err := s.convView(r.Context(), convID, sess.UserID)
 	if err != nil {
 		s.internal(w, "read new conversation", err)
 		return
 	}
-	if theirs, err := s.st.ConversationFor(r.Context(), convID, fromID); err == nil {
+	if theirs, err := s.convView(r.Context(), convID, fromID); err == nil {
 		s.hub.Send(fromID, map[string]any{"t": "request.accepted", "id": id, "conversation": theirs})
 	}
 	writeJSON(w, http.StatusOK, mine)
@@ -206,13 +206,13 @@ func (s *Server) handleInviteAccept(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "accept invite", err)
 		return
 	}
-	mine, err := s.st.ConversationFor(r.Context(), convID, sess.UserID)
+	mine, err := s.convView(r.Context(), convID, sess.UserID)
 	if err != nil {
 		s.internal(w, "read conversation", err)
 		return
 	}
 	if !existed {
-		if theirs, err := s.st.ConversationFor(r.Context(), convID, inviterID); err == nil {
+		if theirs, err := s.convView(r.Context(), convID, inviterID); err == nil {
 			s.hub.Send(inviterID, map[string]any{"t": "conversation.new", "conversation": theirs, "by": sess.Username})
 			s.notify(inviterID, notice{Kind: "chat", Conv: convID})
 		}

@@ -506,19 +506,24 @@ body.in-call { overflow: hidden; }
   .app[data-view="list"] .pane { display: none; }
   .app[data-view="thread"] .sidebar { display: none; }
   .back-btn { display: inline-flex; }
-  .thread-head { gap: .35rem; padding: .4rem .4rem .4rem .25rem; min-height: 3.75rem; }
-  .thread-head .av { width: 2.5rem; height: 2.5rem; font-size: 1rem; }
-  .thread-title h1 { font-size: 1.125rem; }
+  /* One slim row whatever the width or text size: icon buttons (named for screen readers, with a tooltip), the name
+     cut with "..." when long, and the back arrow tucked against the picture. */
+  .thread-head { flex-wrap: nowrap; gap: .3rem; padding: .3rem .25rem .3rem 0; min-height: 3.5rem; }
+  /* buttons and picture keep a fixed size (44px touch targets) so bigger text sizes leave the room to the name */
+  .thread-head .back-btn { width: 36px; min-width: 36px; height: 44px; margin-right: -4px; }
+  .thread-head .av { width: 38px; height: 38px; font-size: 15px; }
+  .thread-head .dot-online { width: .7rem; height: .7rem; }
+  .thread-title { min-width: 0; margin-left: .15rem; }
+  .thread-title h1 { font-size: 1.0625rem; }
   .thread-head .presence-text { display: none; } /* the green dot on the picture says it */
-  /* the buttons move under the name only when the name would not fit (big text sizes) */
-  .thread-head { flex-wrap: wrap; }
-  .thread-title { min-width: 5.75rem; }
-  .thread-actions { margin-left: auto; }
-  .thread-sub { flex-wrap: wrap; }
-  .thread-actions { gap: .1rem; }
-  /* labelled, compact: the word under the icon */
-  .head-act, .btn.head-act { flex-direction: column; gap: .1rem; min-width: 3.25rem; min-height: 3.25rem; padding: .2rem .3rem; border: 0;
-    font-size: .8125rem; font-weight: 600; line-height: 1.1; color: var(--muted-2); }
+  .thread-sub { flex-wrap: nowrap; min-width: 0; }
+  .trust { font-size: .8125rem; min-width: 0; }
+  .trust-btn { overflow: hidden; }
+  .trust span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trust svg { width: 13px; height: 13px; flex: none; }
+  .thread-actions { gap: 0; }
+  .head-act, .btn.head-act { min-width: 44px; width: 44px; min-height: 44px; height: 44px; padding: 0; border: 0; color: var(--muted-2); }
+  .head-act > span { display: none; }
   .head-act svg { width: 22px; height: 22px; }
   .msgs { padding: .75rem; }
   .safety-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -724,3 +729,10 @@ a.card-title:hover { text-decoration: underline; }
 .push-banner p { margin: 0; display: flex; gap: .5rem; align-items: flex-start; color: var(--text); font-size: 1rem; }
 .push-banner p svg { flex: none; color: var(--mint); margin-top: .15rem; }
 .ok-line { display: flex; align-items: center; gap: .5rem; }
+
+/* ---------- profile pictures ---------- */
+.av { overflow: hidden; }
+.av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.av.has-pic { background: var(--raise); }
+.av-sm { width: 1.75rem; height: 1.75rem; font-size: .8125rem; }
+.pic-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }

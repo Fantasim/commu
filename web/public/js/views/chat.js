@@ -12,6 +12,7 @@ import { createCallBanner } from './call.js';
 import { openNewConversation } from './newconv.js';
 import { createStartCard, startKind } from './start.js';
 import { pushBanner } from './notifyui.js';
+import { peerAvatar, myAvatar } from '../profile.js';
 
 export function mountShell(root, { onLock, onSignOut }) {
   const reqBox = h('section', { class: 'requests', 'aria-label': 'Requests', hidden: true });
@@ -76,7 +77,7 @@ export function mountShell(root, { onLock, onSignOut }) {
         'aria-label': name + (unread ? ', ' + unread + ' unread' : '') + (online ? ', online' : '') + (c.preview ? '. ' + c.preview : ''),
         onclick: () => openConv(c.id)
       },
-        h('span', { class: 'conv-av' }, avatar(name), online ? h('span', { class: 'dot-online', 'aria-hidden': 'true' }) : null),
+        h('span', { class: 'conv-av' }, peerAvatar(c), online ? h('span', { class: 'dot-online', 'aria-hidden': 'true' }) : null),
         h('span', { class: 'conv-main' },
           h('span', { class: 'conv-top' }, h('span', { class: 'conv-name' }, name), h('span', { class: 'conv-time' }, listStamp(c.lastAt))),
           h('span', { class: 'conv-bottom' }, h('span', { class: 'conv-preview' }, c.preview || 'No messages yet'),
@@ -116,12 +117,15 @@ export function mountShell(root, { onLock, onSignOut }) {
   function renderMenu() { clear(menuHost); menuHost.append(buildMenu()); }
   window.addEventListener('commu:textsize', renderMenu);
 
+  const footer = h('footer', { class: 'side-foot' });
+  const renderFooter = () => { footer.replaceChildren(myAvatar('sm'), h('span', null, 'Signed in as ' + S.me.username)); };
+  renderFooter();
   const sidebar = h('aside', { class: 'sidebar' },
     h('header', { class: 'side-head' },
       h('div', { class: 'brand' }, h('span', { class: 'brand-mark small' }, icon('lock', 18)), h('span', { class: 'brand-name' }, 'Commu')),
       h('div', { class: 'side-actions' }, newBtn, menuHost)),
     h('nav', { class: 'side-scroll', 'aria-label': 'Requests and conversations' }, pushBanner(), reqBox, listTitle, list, sideEmpty, sideStart),
-    h('footer', { class: 'side-foot' }, icon('lock', 16), h('span', null, 'Signed in as ' + S.me.username)));
+    footer);
 
   const app = h('div', { class: 'app', 'data-view': 'list' }, sidebar, pane);
   clear(root).append(h('div', { class: 'shell' }, banner.el, app));
@@ -166,7 +170,8 @@ export function mountShell(root, { onLock, onSignOut }) {
     on('convs', refresh),
     on('requests', () => { renderRequests(); renderSideStart(); }),
     on('presence', renderList),
-    on('route', () => { renderList(); renderPane(); })
+    on('route', () => { renderList(); renderPane(); }),
+    on('me', () => { renderFooter(); renderList(); })
   ];
 
   renderMenu();

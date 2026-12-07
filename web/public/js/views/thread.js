@@ -8,6 +8,7 @@ import { messageContent, progressLine, firstUrl, codeBlock } from './content.js'
 import { openGallery } from './gallery.js';
 import { isImageFile, isVideoFile, MAX_ITEMS, prepareThumb } from '../media.js';
 import { LANGS, detectLang } from '../highlight.js';
+import { peerAvatar } from '../profile.js';
 import { startCall, getCall } from '../calls.js';
 import { goList } from '../router.js';
 import { getTextSize, setTextSize, SIZES } from '../prefs.js';
@@ -293,6 +294,7 @@ export function createThread(convId) {
   // The name is a button: it opens the safety number. Under it, one quiet line: online, and how safe the chat is.
   const presence = h('span', { class: 'presence-text' });
   const dot = h('span', { class: 'dot-online', 'aria-hidden': 'true', hidden: true });
+  const headAv = h('span', { class: 'conv-av' }, peerAvatar(conv), dot);
   const trust = h('span', { class: 'trust' });
   const chip = h('button', { type: 'button', class: 'trust-btn', 'aria-expanded': 'false', title: 'Safety number' }, trust);
   const titleBox = h('div', { class: 'thread-title' }, h('h1', null, name), h('div', { class: 'thread-sub' }, presence, chip));
@@ -385,7 +387,7 @@ export function createThread(convId) {
 
   const head = h('header', { class: 'thread-head' },
     h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to all conversations', onclick: goList }, icon('back', 24)),
-    h('span', { class: 'conv-av' }, avatar(name), dot),
+    headAv,
     titleBox,
     h('div', { class: 'thread-actions' }, callBtn('phone', 'Call', 'Voice call', false), callBtn('video', 'Video', 'Video call', true), more));
   chip.addEventListener('click', () => togglePanel());
@@ -394,7 +396,10 @@ export function createThread(convId) {
 
   renderHead();
   const offs = [
-    on('conv:' + convId, (d) => { if (d && d.type === 'verify') { renderHead(); if (panelOpen) renderPanel(); } }),
+    on('conv:' + convId, (d) => {
+      if (d && d.type === 'verify') { renderHead(); if (panelOpen) renderPanel(); }
+      if (d && d.type === 'avatar') headAv.replaceChildren(peerAvatar(conv), dot);
+    }),
     on('presence', renderHead)
   ];
   if (peerStatus(conv) === 'changed') togglePanel(true);

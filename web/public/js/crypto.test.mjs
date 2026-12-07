@@ -105,6 +105,20 @@ test('attachments: per-file key, round trip, tamper and wrong key fail', async (
   await assert.rejects(C.decryptFile(a.blob, b.key));
 });
 
+test('profile picture keys: the peer and my own devices open them, nobody else', async () => {
+  const { a, b, pubA, pubB } = await twoParties();
+  const pic = await C.encryptFile(new Uint8Array([1, 2, 3, 4, 5]));
+  const convA = await C.deriveConvKey(a.privateKey, pubB, 'conv1');
+  const convB = await C.deriveConvKey(b.privateKey, pubA, 'conv1');
+  const wrap = await C.wrapAvatarKey(convA, pic.key, 'conv1', 'alice');
+  assert.equal(await C.unwrapAvatarKey(convB, wrap, 'conv1', 'alice'), pic.key);
+  await assert.rejects(C.unwrapAvatarKey(convB, wrap, 'conv2', 'alice'), 'bound to the conversation');
+  await assert.rejects(C.unwrapAvatarKey(convB, wrap, 'conv1', 'mallory'), 'bound to the owner');
+  const self = await C.wrapAvatarKey(await C.selfKey(a.privateKey, pubA), pic.key, 'self', 'alice');
+  assert.equal(await C.unwrapAvatarKey(await C.selfKey(a.privateKey, pubA), self, 'self', 'alice'), pic.key);
+  await assert.rejects(C.unwrapAvatarKey(await C.selfKey(b.privateKey, pubB), self, 'self', 'alice'));
+});
+
 async function twoParties() {
   const a = await C.generateIdentity();
   const b = await C.generateIdentity();

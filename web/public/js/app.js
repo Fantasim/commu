@@ -12,6 +12,7 @@ import { parseHash } from './views/connect.js';
 import { hangup } from './calls.js';
 import { openConv } from './router.js';
 import { refreshPush } from './notify.js';
+import { loadMyAvatar, wrapMissing } from './profile.js';
 
 const root = document.getElementById('root');
 let shell = null;
@@ -163,6 +164,7 @@ async function start(ctx) {
   }
   pendingConv = '';
   refreshPush();
+  loadMyAvatar().then(wrapMissing);
 }
 
 async function boot() {

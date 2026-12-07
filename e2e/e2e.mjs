@@ -403,6 +403,46 @@ print('ok', sum(r[1] for r in rows))`]).toString();
   console.log('      sent sizes: photo png ' + files.pngSize + ' B, video ' + files.webmSize + ' B -> stored (encrypted, all four files) ' + out.trim().split(' ')[1] + ' B');
 });
 
+await step('profile picture: chosen in Settings, seen live by a contact, encrypted on the server', async () => {
+  const a = alice.page, b = bobby.page;
+  const png = await a.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 900; c.height = 600;
+    const g = c.getContext('2d'); g.fillStyle = '#c0392b'; g.fillRect(0, 0, 900, 600); g.fillStyle = '#fff'; g.beginPath(); g.arc(450, 300, 200, 0, 7); g.fill();
+    const bl = await new Promise((r) => c.toBlob(r, 'image/png')); const u = new Uint8Array(await bl.arrayBuffer());
+    let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s);
+  });
+  await a.getByRole('button', { name: 'Menu' }).first().click();
+  await a.getByRole('menuitem', { name: 'Settings' }).click();
+  const chooser = a.waitForEvent('filechooser');
+  await a.getByRole('button', { name: 'Choose a picture' }).click();
+  await (await chooser).setFiles({ name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  await a.getByText('Your picture is saved.').waitFor(T);
+  await a.locator('.pic-row .av.has-pic img').waitFor(T);
+  await shot(a, '23-my-picture.png');
+  // bobby sees it live, in his list and in the conversation header
+  await b.locator('.conv', { hasText: 'alice' }).locator('.av.has-pic img').waitFor(T);
+  await b.locator('.thread-head .av.has-pic img').waitFor(T);
+  await shot(b, '24-bobby-sees-picture.png');
+  // a member who does not chat with alice cannot fetch it
+  const id = await a.evaluate(async () => (await (await fetch('/api/me')).json()).avatar.id);
+  const erin = await person('erin');
+  await signUpManual(erin);
+  const st = await erin.page.evaluate(async (i) => (await fetch('/api/avatars/' + i)).status, id);
+  if (st !== 404) throw new Error('a stranger must not get the picture: ' + st);
+  await erin.ctx.close();
+  await a.locator('.conv', { hasText: 'bobby' }).click();
+  if (REMOTE) return;
+  const out = execFileSync('python3', ['-c', `
+import os
+d='${dataDir}/avatars'
+fs=[f for f in os.listdir(d) if not f.startswith('.')]
+assert len(fs)==1, fs
+b=open(os.path.join(d,fs[0]),'rb').read()
+assert b'RIFF' not in b[:64] and b'WEBP' not in b[:64] and b'JFIF' not in b[:64] and b'PNG' not in b[:64], 'plaintext picture on disk'
+print('ok', len(b))`]).toString();
+  if (!out.startsWith('ok')) throw new Error(out);
+});
+
 await step('code: coloured, Copy button, never run; links are safe and open in a new tab', async () => {
   const a = alice.page, b = bobby.page;
   await a.getByRole('button', { name: 'Add a photo, video or code' }).click();

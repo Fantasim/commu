@@ -136,6 +136,22 @@ frame the CSP allows); until then nothing is loaded from YouTube. So the
 server learns which link the **sender** previewed (not who it was sent to, not the message); the reader's browser
 makes no request to the linked site until the link is opened. Links open in a new tab with no referrer.
 
+### 4.3 Profile pictures
+
+A picture is encrypted like an attachment (4.1), with a fresh random `avatarKey` each time it changes: the server
+stores ciphertext (at most 60 KiB; the browser makes it a 256 px square first). The key reaches only the people the
+member chats with, and the member's own devices:
+
+```
+selfKey   = deriveConvKey(myPriv, myPub, "commu/v1/self")       (ECDH with one's own key; any device of the account)
+self wrap = iv "." ct of AES-GCM(selfKey,  avatarKey, aad = "commu/v1/avatar-key|self|" + username)
+conv wrap = iv "." ct of AES-GCM(convKey,  avatarKey, aad = "commu/v1/avatar-key|" + convId + "|" + username)
+```
+
+The owner uploads one conv wrap per conversation (and later for each new one, when it sees `my_wrap:false`). A
+conversation's `peer.avatar` is `{id, wrap}` once the peer has a picture and a wrap for that conversation. The server
+learns that a member has a picture and its size, never the picture.
+
 **Safety number** (shown as 12 groups of 5 digits): `d0 = SHA-256(sorted([pubA, pubB]) concatenated)`, then
 `d_k = SHA-256(d0 || byte(k))` for k = 1, 2; the 96 bytes `d0||d1||d2` give 12 big-endian uint32 values, each
 `mod 100000`, zero-padded to 5 digits. The browser remembers "verified" per peer **and peer public key** in
@@ -190,7 +206,7 @@ with an HTTP status; codes are stable strings the UI maps to plain words.
 | `DELETE /api/devices/links/{id}` | | `204` |
 | `POST /api/devices/claim` | `{id,auth}` | `200 {...me, wrap_dl}`, signed in. Single use. `404 bad_device_link`. The account's sockets get `device.linked {label}` |
 
-`me` = `{user:{id,username}, pub, wrap_pass}`. Protected routes need the `commu_session` cookie.
+`me` = `{user:{id,username}, pub, wrap_pass, avatar?:{id, self}}`. Protected routes need the `commu_session` cookie.
 `register` with a bad invite answers `400 bad_invite` and counts as a failure (6.1.1).
 
 #### 6.1.1 Brute force
@@ -221,7 +237,7 @@ tested. Each failure and each lock is logged with the IP and the kind of check, 
 
 ### 6.3 Conversations and messages
 
-`conversation` = `{id, peer:{username,pub}, created_at, unread, last:null|message, peer_delivered, peer_read}`
+`conversation` = `{id, peer:{username,pub,avatar?:{id,wrap}}, created_at, unread, last:null|message, peer_delivered, peer_read, my_wrap}`
 (`peer_delivered`/`peer_read` = the highest message id the peer's devices received / the peer read: the ticks);
 `message` = `{id, sender, kind:"msg"|"clear", iv, ct, at}` (`id` increases monotonically per server; `clear`
 messages have empty `iv`/`ct`).
@@ -245,6 +261,10 @@ messages have empty `iv`/`ct`).
 |---|---|
 | `GET /api/sessions` | `[{id,label,created_at,last_seen,current}]` |
 | `DELETE /api/sessions/{id}` | `204` (not the current one; use logout) |
+| `POST /api/me/avatar` | raw encrypted picture (`application/octet-stream`, ≤ 60 KiB) + header `X-Commu-Avatar-Self: <self wrap>` → `201 {id}`; replaces the old picture and drops its wraps (4.3) |
+| `DELETE /api/me/avatar` | `204`; peers get `avatar` events with `avatar:null` |
+| `PUT /api/conversations/{id}/avatar-wrap` | `{avatar_id, wrap}` → `204` (only for the caller's current picture); the peer gets an `avatar` event |
+| `GET /api/avatars/{id}` | the encrypted picture, to its owner and to people who share a conversation with them, else `404`; cacheable |
 | `GET /api/stats` | `{conversations,messages,bytes,files,file_bytes}` of ciphertext held for the caller |
 | `GET /api/ice` | `{iceServers:[{urls:[...],username,credential}],ttl}` |
 | `GET /healthz` | `ok` (no auth) |
@@ -271,6 +291,7 @@ Server to client:
 | `call.signal` | `conv`, `cid`, `from`, `env` |
 | `presence` | `username`, `online` (peers only) |
 | `receipt` | `conv`, `delivered`, `read`: how far the peer received and read (positions only move forward, never past the newest message) |
+| `avatar` | `conv`, `avatar`: `{id,wrap}` or `null`: the peer's picture changed (4.3) |
 | `device.linked` | `label`: a QR device link of this account was just used (3.1) |
 | `bye` | `reason` (`"session_ended"`): the session was revoked, go to sign-in |
 

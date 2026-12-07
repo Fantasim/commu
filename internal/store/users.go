@@ -23,6 +23,9 @@ type User struct {
 	WrapPass  string
 	InvitedBy sql.NullInt64
 	CreatedAt int64
+	// Profile picture (PROTOCOL.md 4.3): encrypted file id and its key wrapped for the owner's devices.
+	AvatarID   sql.NullString
+	AvatarSelf sql.NullString
 
 	// ConvID is set by CreateUser when the account came from a member's invite: inviting someone means you want
 	// to talk to them, so the conversation between the new member and the inviter exists from the start.
@@ -50,12 +53,12 @@ func CheckProof(salt, hash, proof []byte) bool {
 	return subtle.ConstantTimeCompare(hashProof(salt, proof), hash) == 1
 }
 
-const userCols = `id, username, kdf_salt, kdf_iter, auth_salt, auth_hash, pub, wrap_pass, invited_by, created_at`
+const userCols = `id, username, kdf_salt, kdf_iter, auth_salt, auth_hash, pub, wrap_pass, invited_by, created_at, avatar_id, avatar_self`
 
 func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	err := r.Scan(&u.ID, &u.Username, &u.KdfSalt, &u.KdfIter, &u.AuthSalt, &u.AuthHash,
-		&u.Pub, &u.WrapPass, &u.InvitedBy, &u.CreatedAt)
+		&u.Pub, &u.WrapPass, &u.InvitedBy, &u.CreatedAt, &u.AvatarID, &u.AvatarSelf)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

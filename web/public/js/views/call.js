@@ -4,6 +4,9 @@ import { S, on, rec, loadMessages, markRead } from '../store.js';
 import { getCall, acceptIncoming, declineIncoming, hangup, toggleMute, toggleCamera, setMinimized, setChatOpen } from '../calls.js';
 import { openDialog, help } from '../ui.js';
 import { createMessageList, createComposer } from './thread.js';
+import { peerAvatar } from '../profile.js';
+
+const callAvatar = (c) => { const conv = S.convs.get(c.conv); return conv ? peerAvatar(conv, 'xl') : avatar(c.peer, 'xl'); };
 
 let overlay = null;      // { el, destroy }
 let incoming = null;     // dialog handle
@@ -37,7 +40,7 @@ function buildOverlay(c) {
   const codeEl = h('div', { class: 'call-code' });
   const stage = h('section', { class: 'stage', 'aria-label': 'Call' });
   const nameEl = h('div', { class: 'stage-name' }, c.peer);
-  const placeholder = h('div', { class: 'stage-ph' }, avatar(c.peer, 'xl'), nameEl, statusEl);
+  const placeholder = h('div', { class: 'stage-ph' }, callAvatar(c), nameEl, statusEl);
   const selfTile = h('div', { class: 'self' }, c.video ? localEl : h('span', { class: 'self-note' }, 'You'));
   const selfNote = h('span', { class: 'self-badge' });
   selfTile.append(selfNote);
@@ -129,7 +132,7 @@ function buildOverlay(c) {
 
 function showIncoming(c) {
   const video = c.video;
-  const content = h('div', { class: 'stack-lg center' }, avatar(c.peer, 'xl'),
+  const content = h('div', { class: 'stack-lg center' }, callAvatar(c),
     h('p', { class: 'lead' }, c.peer + (video ? ' is calling you with video.' : ' is calling you.')));
   incoming = openDialog({
     title: 'Incoming call', content, dismissable: false,
