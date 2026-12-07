@@ -66,7 +66,7 @@ func TestLockoutSurvivesRestartAndSaysHowLong(t *testing.T) {
 		}
 	}
 	// A brand-new server on the same database (a restart) still refuses that IP.
-	cfg := config.Config{Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test"}
+	cfg := config.Config{Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test", DataDir: e.dataDir}
 	srv := New(cfg, e.st, fstest.MapFS{"index.html": {Data: []byte("x")}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()

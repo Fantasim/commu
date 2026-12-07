@@ -7,3 +7,6 @@ node_modules/
 *.db-wal
 *.db-shm
 .env
+
+# keys never belong in the repo (the server makes its own in its data folder)
+*.pem

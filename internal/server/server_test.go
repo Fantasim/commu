@@ -33,7 +33,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := config.Config{Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test"}
+	cfg := config.Config{Secret: strings.Repeat("s", 40), DevMode: true, PublicHost: "example.test", DataDir: dir}
 	srv := New(cfg, st, fstest.MapFS{"index.html": {Data: []byte("<html>shell</html>")}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
