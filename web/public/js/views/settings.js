@@ -6,6 +6,7 @@ import { help, labelWithHelp, confirmDialog, toast, busy, section } from '../ui.
 import { goList } from '../router.js';
 import { createInvitePanel } from './connect.js';
 import { openAddDevice } from './adddevice.js';
+import { notificationSection } from './notifyui.js';
 import { SIZES, getTextSize, setTextSize, getSounds, setSounds } from '../prefs.js';
 import { play } from '../sounds.js';
 
@@ -98,6 +99,7 @@ export function createSettings({ onLock, onSignOut }) {
     h('header', { class: 'pane-head' }, back, h('h1', null, 'Settings')),
     h('div', { class: 'pane-scroll' },
       section('Text size', h('p', { class: 'muted' }, 'Makes every word in Commu bigger. Saved on this device.'), sizeGroup),
+      section('Notifications', notificationSection()),
       section('Sounds', h('p', { class: 'muted' }, 'A short sound when you send a message, when it arrives and is read, when a message comes in, and when a new chat starts. Saved on this device.'),
         soundGroup, h('div', null, tryBtn)),
       section('Invite someone',

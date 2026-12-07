@@ -17,6 +17,7 @@ import (
 
 	"commu/internal/config"
 	"commu/internal/preview"
+	"commu/internal/push"
 	"commu/internal/store"
 )
 
@@ -35,16 +36,24 @@ type Server struct {
 	askLim  *limiter
 	prevLim *limiter
 	preview *preview.Fetcher
+
+	pushKeys      *push.Keys
+	pusher        pushSender        // nil when notifications are off
+	validEndpoint func(string) bool // push.ValidEndpoint; tests swap it
 }
 
 // New builds the server. static is the embedded frontend (its root holds index.html).
 func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Server {
-	return &Server{
+	s := &Server{
 		cfg: cfg, st: st, hub: NewHub(), log: log, static: static,
 		askLim:  newLimiter(30, time.Hour),
 		prevLim: newLimiter(60, time.Hour),
 		preview: preview.New(),
+
+		validEndpoint: push.ValidEndpoint,
 	}
+	s.initPush()
+	return s
 }
 
 type ctxKey int
@@ -86,6 +95,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/conversations/{id}/attachments", s.authed(s.handleUpload))
 	mux.HandleFunc("GET /api/attachments/{id}", s.authed(s.handleAttachment))
 	mux.HandleFunc("GET /api/preview", s.authed(s.handlePreview))
+	mux.HandleFunc("GET /api/push/key", s.authed(s.handlePushKey))
+	mux.HandleFunc("POST /api/push/subscribe", s.authed(s.handlePushSubscribe))
+	mux.HandleFunc("POST /api/push/unsubscribe", s.authed(s.handlePushUnsubscribe))
+	mux.HandleFunc("POST /api/push/test", s.authed(s.handlePushTest))
 	mux.HandleFunc("POST /api/conversations/{id}/delivered", s.authed(s.handleDelivered))
 	mux.HandleFunc("POST /api/conversations/{id}/clear", s.authed(s.handleClear))
 	mux.HandleFunc("POST /api/clear-all", s.authed(s.handleClearAll))
@@ -278,6 +291,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		defer f.Close()
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+	if strings.HasSuffix(name, ".webmanifest") {
+		w.Header().Set("Content-Type", "application/manifest+json")
+	}
 	rs, ok := f.(io.ReadSeeker)
 	if !ok {
 		data, _ := io.ReadAll(f)

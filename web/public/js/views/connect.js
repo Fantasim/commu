@@ -16,8 +16,9 @@ export function parseHash(text) {
   const join = /[#&]join=([^&\s]+)/.exec(t);
   const add = /[#&]add=([^&\s]+)/.exec(t);
   const device = /[#&]device=([A-Za-z0-9_-]+)/.exec(t);
+  const conv = /[#&]conv=([A-Za-z0-9_-]{1,64})/.exec(t); // from a tapped notification
   const dec = (v) => { try { return decodeURIComponent(v); } catch (e) { return v; } };
-  return { join: join ? dec(join[1]) : '', add: add ? dec(add[1]) : '', device: device ? device[1] : '' };
+  return { join: join ? dec(join[1]) : '', add: add ? dec(add[1]) : '', device: device ? device[1] : '', conv: conv ? conv[1] : '' };
 }
 
 function lifeWords(expiresAt) {

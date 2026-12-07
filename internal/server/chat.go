@@ -88,6 +88,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	ev := map[string]any{"t": "msg", "conv": c.ID, "message": m}
 	s.hub.Send(c.PeerID, ev)
+	s.notify(c.PeerID, notice{Kind: "msg", Conv: c.ID})
 	s.hub.SendExcept(sess.UserID, 0, ev) // the sender's own sockets too (other tabs and devices); clients dedupe by message id
 	writeJSON(w, http.StatusCreated, map[string]any{"id": m.ID, "at": m.At})
 }

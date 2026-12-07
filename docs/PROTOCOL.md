@@ -282,6 +282,32 @@ Messages are sent over REST, not the socket, so they are stored before they are 
 ringing. `call.end` may carry `reason:"offline"` (sent by the server to the caller when the peer has no open socket).
 Clients are limited to about 300 socket messages per 10 seconds.
 
+## 9. Notifications (Web Push)
+
+A member can turn notifications on per device (Settings). The browser subscribes with its own push service (Apple,
+Google, Mozilla, Microsoft) using the server's VAPID public key (RFC 8292) and gives the server its endpoint and keys.
+iPhone and iPad allow this only once Commu is on the Home Screen (iOS 16.4+); the app ships a manifest and icons.
+
+- **What a push says:** `{"t": kind, "c": conversation id}` only, encrypted for that browser (RFC 8291, `aes128gcm`),
+  so the push service cannot read it. `kind` = `msg` | `call` | `missed` | `chat` | `request` | `test`. The service
+  worker shows a generic text ("You have a new message", "Someone is calling you", "You missed a call", "Someone
+  started a chat with you", "Someone wants to chat with you"): never a name or message text. Tapping opens the chat
+  (`/#conv=<id>`).
+- **Who gets one:** every subscribed device of the recipient that does not have Commu on screen. Each socket reports
+  `{"t":"visible","v":bool}` (on connect and when the page is shown or hidden); devices with a visible page get none.
+- **Calls:** a `call` push (TTL 45 s, urgent) goes out while the call rings; if the callee has no open socket at all
+  the call ends at once as before (`call.end`, `reason:"offline"`) with `notified:true` when a `missed` push was sent.
+- **Endpoints:** only https push-service hosts are accepted (Apple, FCM, Mozilla, WNS), dialled on public addresses
+  only. A push service answering 404/410 makes the server forget that subscription. Subscriptions belong to a
+  session: signing out of a device stops its notifications.
+
+| Call | Body | Result |
+|---|---|---|
+| `GET /api/push/key` | | `{key}`: the VAPID public key (b64u, 65 bytes). `503 no_push` when notifications are off on the server |
+| `POST /api/push/subscribe` | `{endpoint,p256dh,auth}` | `204`. Ties the subscription to the caller's session (moves it if it existed) |
+| `POST /api/push/unsubscribe` | `{endpoint}` | `204` |
+| `POST /api/push/test` | | `204` after the push service accepted a `test` push to this device. `404` when this device has none, `410 push_gone`, `502 push_failed` |
+
 ## 8. What the server enforces
 
 - Membership on every conversation route (a non-member gets `404`, never `403`).

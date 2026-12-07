@@ -11,6 +11,7 @@ import { createSettings } from './settings.js';
 import { createCallBanner } from './call.js';
 import { openNewConversation } from './newconv.js';
 import { createStartCard, startKind } from './start.js';
+import { pushBanner } from './notifyui.js';
 
 export function mountShell(root, { onLock, onSignOut }) {
   const reqBox = h('section', { class: 'requests', 'aria-label': 'Requests', hidden: true });
@@ -119,7 +120,7 @@ export function mountShell(root, { onLock, onSignOut }) {
     h('header', { class: 'side-head' },
       h('div', { class: 'brand' }, h('span', { class: 'brand-mark small' }, icon('lock', 18)), h('span', { class: 'brand-name' }, 'Commu')),
       h('div', { class: 'side-actions' }, newBtn, menuHost)),
-    h('nav', { class: 'side-scroll', 'aria-label': 'Requests and conversations' }, reqBox, listTitle, list, sideEmpty, sideStart),
+    h('nav', { class: 'side-scroll', 'aria-label': 'Requests and conversations' }, pushBanner(), reqBox, listTitle, list, sideEmpty, sideStart),
     h('footer', { class: 'side-foot' }, icon('lock', 16), h('span', null, 'Signed in as ' + S.me.username)));
 
   const app = h('div', { class: 'app', 'data-view': 'list' }, sidebar, pane);

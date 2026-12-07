@@ -302,7 +302,7 @@ async function onCallEvent(ev) {
       break;
     case 'call.end':
       if (call && call.cid === ev.cid) {
-        if (ev.reason === 'offline') finish(call.peer + ' is offline.');
+        if (ev.reason === 'offline') finish(call.peer + (ev.notified ? ' is not in Commu right now. Their phone was told that you called.' : ' is offline.'));
         else finish(call.phase === 'active' ? 'The call ended.' : null);
       }
       break;

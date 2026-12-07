@@ -179,6 +179,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 		if theirs, err := s.st.ConversationFor(r.Context(), u.ConvID, u.InvitedBy.Int64); err == nil {
 			s.hub.Send(u.InvitedBy.Int64, map[string]any{"t": "conversation.new", "conversation": theirs, "by": u.Username})
+			s.notify(u.InvitedBy.Int64, notice{Kind: "chat", Conv: u.ConvID})
 		}
 	}
 	writeJSON(w, http.StatusCreated, out)

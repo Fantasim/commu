@@ -18,6 +18,7 @@ type client struct {
 	sessionID int64
 	out       chan []byte
 	conn      *websocket.Conn
+	visible   bool // the page is on screen (reported by the client); guarded by Hub.mu
 }
 
 // Hub tracks open sockets per user and delivers events to them.
@@ -58,6 +59,26 @@ func (h *Hub) Online(userID int64) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return len(h.byUser[userID]) > 0
+}
+
+// setVisible records whether a socket's page is on screen (PROTOCOL.md 9).
+func (h *Hub) setVisible(c *client, v bool) {
+	h.mu.Lock()
+	c.visible = v
+	h.mu.Unlock()
+}
+
+// VisibleSessions returns the user's sessions that have Commu on screen right now: no push for those.
+func (h *Hub) VisibleSessions(userID int64) map[int64]bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := map[int64]bool{}
+	for c := range h.byUser[userID] {
+		if c.visible {
+			out[c.sessionID] = true
+		}
+	}
+	return out
 }
 
 // Send delivers v to every socket of the user. Slow sockets are dropped, never waited on.
@@ -123,6 +144,7 @@ type inbound struct {
 	Cid   string          `json:"cid"`
 	Video bool            `json:"video"`
 	Env   json.RawMessage `json:"env"`
+	V     *bool           `json:"v"` // "visible": the page is on screen or not
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +222,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(data, &in) != nil {
 			continue
 		}
+		if in.T == "visible" && in.V != nil {
+			s.hub.setVisible(c, *in.V)
+			continue
+		}
 		s.relayCall(ctx, c, in)
 	}
 }
@@ -228,9 +254,16 @@ func (s *Server) relayCall(ctx context.Context, from *client, in inbound) {
 	}
 	if !s.hub.Online(conv.PeerID) {
 		if in.T == "call.invite" || in.T == "call.signal" {
-			s.hub.Send(from.userID, map[string]any{"t": "call.end", "conv": conv.ID, "cid": in.Cid, "from": conv.Peer.Username, "reason": "offline"})
+			ev := map[string]any{"t": "call.end", "conv": conv.ID, "cid": in.Cid, "from": conv.Peer.Username, "reason": "offline"}
+			if in.T == "call.invite" && s.notify(conv.PeerID, notice{Kind: "missed", Conv: conv.ID}) {
+				ev["notified"] = true // their phone was told they missed a call
+			}
+			s.hub.Send(from.userID, ev)
 		}
 		return
+	}
+	if in.T == "call.invite" {
+		s.notify(conv.PeerID, notice{Kind: "call", Conv: conv.ID}) // rings on screen too; this reaches a phone in a pocket
 	}
 	ev := map[string]any{"t": in.T, "conv": conv.ID, "cid": in.Cid, "from": from.username}
 	if in.T == "call.invite" {

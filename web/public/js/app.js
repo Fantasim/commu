@@ -11,6 +11,7 @@ import { redeemAndTell } from './views/newconv.js';
 import { parseHash } from './views/connect.js';
 import { hangup } from './calls.js';
 import { openConv } from './router.js';
+import { refreshPush } from './notify.js';
 
 const root = document.getElementById('root');
 let shell = null;
@@ -63,9 +64,12 @@ const forget = (k) => { try { sessionStorage.removeItem(k); } catch (e) { /* not
 const stripHash = () => { if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
 
 /** Reads the address bar once. Returns the invite code and the QR device secret, if any. */
+let pendingConv = ''; // a chat to open, from a tapped notification
+
 function readHash() {
-  const { join, add, device } = parseHash(location.hash);
+  const { join, add, device, conv } = parseHash(location.hash);
   if (device) stripHash(); // the secret leaves the address bar (and the history entry) at once
+  if (conv) { pendingConv = conv; stripHash(); }
   if (add) { pendingAdd = add; keep(ADD_KEY, add); stripHash(); }
   else if (!pendingAdd) pendingAdd = recall(ADD_KEY);
   return { join, device };
@@ -154,7 +158,11 @@ async function start(ctx) {
     toast('You\'re in. Say hello to ' + ctx.conversation.peer.username + '.');
   } else if (invite) {
     await useInvite(invite);
+  } else if (pendingConv && S.convs.has(pendingConv)) {
+    openConv(pendingConv);
   }
+  pendingConv = '';
+  refreshPush();
 }
 
 async function boot() {
@@ -197,9 +205,18 @@ async function boot() {
 
 // A link pasted into a tab that is already open only changes the part after #, so the page does not reload by itself.
 addEventListener('hashchange', () => {
-  const { join, add, device } = parseHash(location.hash);
+  const { join, add, device, conv } = parseHash(location.hash);
   if (join || add || device) restart();
+  else if (conv) { stripHash(); if (S.convs.has(conv)) openConv(conv); }
 });
+
+// A notification tapped while Commu is already open: the service worker asks this page to open that chat.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const conv = e.data && e.data.t === 'open' && typeof e.data.conv === 'string' ? e.data.conv : '';
+    if (conv && S.me && S.convs.has(conv)) openConv(conv);
+  });
+}
 
 onUnauthorized(() => restart('Your session ended. Please sign in again.'));
 on('bye', () => restart('You were signed out on this device.'));

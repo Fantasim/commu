@@ -84,6 +84,7 @@ func (s *Server) handleRequestCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.Send(toID, map[string]any{"t": "request", "id": id, "username": sess.Username})
+	s.notify(toID, notice{Kind: "request"})
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
@@ -110,6 +111,7 @@ func (s *Server) handleLinkRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.Send(ownerID, map[string]any{"t": "request", "id": id, "username": sess.Username})
+	s.notify(ownerID, notice{Kind: "request"})
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
@@ -212,6 +214,7 @@ func (s *Server) handleInviteAccept(w http.ResponseWriter, r *http.Request) {
 	if !existed {
 		if theirs, err := s.st.ConversationFor(r.Context(), convID, inviterID); err == nil {
 			s.hub.Send(inviterID, map[string]any{"t": "conversation.new", "conversation": theirs, "by": sess.Username})
+			s.notify(inviterID, notice{Kind: "chat", Conv: convID})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"conversation": mine, "existed": existed})

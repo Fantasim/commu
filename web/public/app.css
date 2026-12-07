@@ -717,3 +717,10 @@ a.card-title:hover { text-decoration: underline; }
   padding: 0 1.1rem; border: 0; border-radius: 2rem; background: var(--mint); color: var(--ink); font: inherit; font-weight: 600;
   box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .45); cursor: pointer; flex: none; }
 .jump-new[hidden] { display: none; }
+
+/* ---------- notifications ---------- */
+.push-banner { margin: .5rem .75rem; padding: .75rem .85rem; border-radius: .85rem; background: var(--mint-dim); display: grid; gap: .6rem; }
+.push-banner[hidden] { display: none; }
+.push-banner p { margin: 0; display: flex; gap: .5rem; align-items: flex-start; color: var(--text); font-size: 1rem; }
+.push-banner p svg { flex: none; color: var(--mint); margin-top: .15rem; }
+.ok-line { display: flex; align-items: center; gap: .5rem; }

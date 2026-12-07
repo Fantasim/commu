@@ -23,7 +23,7 @@ export function isUp() { return up; }
 function open() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(proto + '//' + location.host + '/ws');
-  ws.onopen = () => { attempt = 0; up = true; fire('open'); };
+  ws.onopen = () => { attempt = 0; up = true; reportVisible(); fire('open'); };
   ws.onmessage = (e) => {
     let msg;
     try { msg = JSON.parse(e.data); } catch (err) { return; }
@@ -68,3 +68,8 @@ export function send(obj) {
 
 // When the tab comes back or the network returns, do not wait for the back-off timer.
 addEventListener('online', () => { if (wanted && !ws) { clearTimeout(timer); timer = null; attempt = 0; open(); } });
+
+// Tell the server whether Commu is on screen: a device that shows the app gets no push notification (PROTOCOL.md 9).
+function reportVisible() { send({ t: 'visible', v: document.visibilityState === 'visible' }); }
+document.addEventListener('visibilitychange', reportVisible);
+addEventListener('pagehide', () => send({ t: 'visible', v: false }));
