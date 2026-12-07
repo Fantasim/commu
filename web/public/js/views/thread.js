@@ -1,14 +1,21 @@
 // The conversation: message list, composer, header with safety number and clear history.
 import * as C from '../crypto.js';
 import { h, icon, avatar, clear, append, fmtTime, dayKey, dayLabel } from '../dom.js';
-import { S, on, rec, messagesOf, loadMessages, sendText, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf } from '../store.js';
-import { help, menu, confirmDialog, toast } from '../ui.js';
-import { plainError } from '../api.js';
+import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf } from '../store.js';
+import { help, menu, confirmDialog, toast, openDialog } from '../ui.js';
+import { get, plainError } from '../api.js';
+import { messageContent, progressLine, firstUrl, codeBlock } from './content.js';
+import { openGallery } from './gallery.js';
+import { isImageFile, isVideoFile, MAX_ITEMS, prepareThumb } from '../media.js';
+import { LANGS, detectLang } from '../highlight.js';
 import { startCall, getCall } from '../calls.js';
 import { goList } from '../router.js';
 import { getTextSize, setTextSize, SIZES } from '../prefs.js';
 
-const MAX_CHARS = 3000;
+const MAX_CHARS = 12000;
+const MAX_BYTES = 30000; // stays under the server's ciphertext limit after padding and base64
+
+const tooLong = (text) => new TextEncoder().encode(text).length > MAX_BYTES;
 
 /* ---------- message list ---------- */
 
@@ -31,26 +38,37 @@ export function createMessageList(convId, { compact = false } = {}) {
       icon(state === 'sent' ? 'check' : 'checks', 16), withWord ? h('span', { class: 'tick-word' }, TICK_WORDS[state]) : null);
   }
 
+  const progress = new Map(); // pending message -> its progress line, updated without redrawing the list
+
   function bubble(m, lastMine) {
     const mine = m.sender === S.me.username;
-    const cls = 'msg ' + (mine ? 'out' : 'in') + (m.failed ? ' failed' : '') + (m.pending ? ' pending' : '');
-    const body = m.bad
-      ? h('p', { class: 'msg-text bad' }, 'This message could not be opened.')
-      : h('p', { class: 'msg-text' }, m.text);
+    const wide = m.type === 'code' || m.type === 'media' || /```/.test(m.text || '') || !!m.preview;
+    const cls = 'msg ' + (mine ? 'out' : 'in') + (m.failed ? ' failed' : '') + (m.pending ? ' pending' : '') + (wide ? ' wide' : '') + (m.type === 'media' && !m.pending && !m.failed ? ' has-media' : '');
     const stored = mine && !m.failed && !m.pending && typeof m.id === 'number';
-    const meta = h('span', { class: 'msg-time' }, m.failed ? 'Not sent' : m.pending ? 'Sending...' : fmtTime(m.at),
+    let status = null;
+    if (m.pending) {
+      const pl = progressLine(m);
+      progress.set(m, pl);
+      status = pl.el;
+    }
+    const meta = h('span', { class: 'msg-time' }, m.failed ? 'Not sent' : m.pending ? status : fmtTime(m.at),
       stored ? ticks(m, m === lastMine) : null);
-    const kids = [body, meta];
+    const kids = [...messageContent(m, convId), meta];
     if (m.failed) {
       kids.push(h('div', { class: 'msg-fail' },
         h('span', null, m.error || 'It could not be sent.'),
-        h('button', { type: 'button', class: 'btn btn-ghost small', onclick: () => sendText(convId, m.text, m) }, 'Try again'),
+        h('button', { type: 'button', class: 'btn btn-ghost small', onclick: () => retrySend(convId, m) }, 'Try again'),
         h('button', { type: 'button', class: 'btn btn-ghost small', onclick: () => discardFailed(convId, m) }, 'Remove')));
     }
     return h('div', { class: cls }, kids);
   }
 
   function render(detail) {
+    if (detail && detail.type === 'progress') {
+      const pl = progress.get(detail.tmp);
+      if (pl) { pl.set(detail.tmp); return; }
+    }
+    progress.clear();
     const r = rec(convId);
     const prevHeight = el.scrollHeight;
     const prevTop = el.scrollTop;
@@ -81,7 +99,46 @@ export function createMessageList(convId, { compact = false } = {}) {
   return { el, render, destroy: off };
 }
 
-/* ---------- composer ---------- */
+/* ---------- composer: text, photos/videos, code, link preview ---------- */
+
+/** The "Send code" dialog: a language, a big monospace box, and a live coloured preview. */
+export function openCodeDialog(convId, initial = '') {
+  const sel = h('select', { class: 'input', id: 'code-lang', 'aria-label': 'Language' },
+    LANGS.map((l) => h('option', { value: l.id }, l.label)));
+  const area = h('textarea', { class: 'input mono code-input', rows: '12', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off',
+    'aria-label': 'Your code', placeholder: 'Paste or type your code here' });
+  area.value = initial;
+  const look = h('div', { class: 'code-look' });
+  let picked = false;
+  sel.value = initial ? detectLang(initial) : 'plaintext';
+  const redraw = () => { clear(look); if (area.value.trim()) look.append(codeBlock(area.value, sel.value)); };
+  area.addEventListener('input', () => { if (!picked) sel.value = detectLang(area.value); redraw(); });
+  area.addEventListener('keydown', (e) => { // Tab inserts spaces instead of leaving the box
+    if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); area.setRangeText('  ', area.selectionStart, area.selectionEnd, 'end'); redraw(); }
+  });
+  sel.addEventListener('change', () => { picked = true; redraw(); });
+  const err = h('p', { class: 'msg-error', hidden: true });
+  const content = h('div', { class: 'stack' },
+    h('label', { class: 'label', for: 'code-lang' }, 'Language'), sel, area, err,
+    h('p', { class: 'hint' }, 'It is shown with colours, exactly as typed, with a Copy button. It is never run.'), look);
+  redraw();
+  openDialog({
+    title: 'Send code', content, wide: true,
+    actions: [
+      { label: 'Cancel', kind: 'ghost' },
+      {
+        label: 'Send code', kind: 'primary', onClick: (close) => {
+          const text = area.value.replace(/\s+$/, '');
+          if (!text.trim()) { err.textContent = 'There is no code to send yet.'; err.hidden = false; return; }
+          if (tooLong(text)) { err.textContent = 'This is too long for one message. Send it in two parts.'; err.hidden = false; return; }
+          close();
+          sendDraft(convId, { kind: 'code', lang: sel.value, text });
+        }
+      }
+    ]
+  });
+  area.focus();
+}
 
 export function createComposer(convId, { compact = false } = {}) {
   const conv = S.convs.get(convId);
@@ -90,23 +147,113 @@ export function createComposer(convId, { compact = false } = {}) {
     placeholder: 'Write a message...', enterkeyhint: 'send', autocomplete: 'off', spellcheck: 'true'
   });
   const sendBtn = h('button', { type: 'submit', class: 'btn btn-primary composer-send' }, icon('send', 18), h('span', null, 'Send'));
-  const form = h('form', { class: 'composer' + (compact ? ' compact' : '') }, area, sendBtn);
+  const picker = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
+  const tray = h('div', { class: 'tray', hidden: true });
+  const previewBox = h('div', { class: 'compose-preview', hidden: true });
+  let files = [];
+  let preview = null;      // { url, title, desc, site, image } for the link in the text
+  let previewFor = '';     // the link it belongs to ('' = none; '-' + url = dismissed)
+  let previewTimer = 0;
+
+  const plus = menu({
+    iconName: 'plus', ariaLabel: 'Add a photo, video or code', className: 'icon-btn composer-plus',
+    items: [
+      { label: 'Photo or video', icon: 'image', onSelect: () => picker.click() },
+      { label: 'Code', icon: 'code', onSelect: () => openCodeDialog(convId) }
+    ]
+  });
+  const form = h('form', { class: 'composer' + (compact ? ' compact' : '') },
+    h('div', { class: 'composer-extras' }, tray, previewBox),
+    plus, area, sendBtn, picker);
 
   function grow() {
     area.style.height = 'auto';
     area.style.height = Math.min(area.scrollHeight, 160) + 'px';
   }
-  area.addEventListener('input', grow);
+
+  function renderTray() {
+    clear(tray);
+    tray.hidden = !files.length;
+    files.forEach((f, i) => {
+      const thumb = isImageFile(f) ? h('img', { alt: '', class: 'tray-img' }) : h('span', { class: 'tray-video' }, icon('video', 22));
+      if (thumb.tagName === 'IMG') { const u = URL.createObjectURL(f); thumb.src = u; thumb.onload = () => URL.revokeObjectURL(u); }
+      const rm = h('button', { type: 'button', class: 'tray-x', 'aria-label': 'Remove ' + (f.name || 'this file') }, icon('close', 16));
+      rm.addEventListener('click', () => { files.splice(i, 1); renderTray(); });
+      tray.append(h('div', { class: 'tray-item' }, thumb, rm));
+    });
+    if (files.length) tray.append(h('span', { class: 'tray-note' }, files.length === 1 ? '1 file ready. Add a caption if you like, then Send.' : files.length + ' files ready. Add a caption if you like, then Send.'));
+    area.placeholder = files.length ? 'Add a caption (optional)...' : 'Write a message...';
+  }
+
+  function addFiles(list) {
+    let refused = 0;
+    for (const f of list) {
+      if (!(isImageFile(f) || isVideoFile(f))) { refused++; continue; }
+      if (files.length >= MAX_ITEMS) { toast('At most ' + MAX_ITEMS + ' photos or videos per message.'); break; }
+      files.push(f);
+    }
+    if (refused) toast('Only photos and videos can be sent this way.');
+    renderTray();
+    area.focus();
+  }
+  picker.addEventListener('change', () => { addFiles([...picker.files]); picker.value = ''; });
+  area.addEventListener('paste', (e) => {
+    const pasted = [...(e.clipboardData ? e.clipboardData.files : [])];
+    if (pasted.length) { e.preventDefault(); addFiles(pasted); }
+  });
+  form.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+  form.addEventListener('drop', (e) => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles([...e.dataTransfer.files]); } });
+
+  /* link preview: fetched by our server for the sender only (PROTOCOL.md 4.2) */
+  function renderPreview() {
+    clear(previewBox);
+    previewBox.hidden = !preview;
+    if (!preview) return;
+    const x = h('button', { type: 'button', class: 'tray-x', 'aria-label': 'Send without the preview' }, icon('close', 16));
+    x.addEventListener('click', () => { previewFor = '-' + preview.url; preview = null; renderPreview(); });
+    const img = h('img', { alt: '', class: 'compose-preview-img', hidden: true });
+    if (preview.image) {
+      prepareThumb(preview.image, 160).then((t) => { img.src = URL.createObjectURL(t.blob); img.hidden = false; }).catch(() => {});
+    }
+    previewBox.append(img, h('div', { class: 'compose-preview-text' },
+      h('strong', null, preview.title || preview.site || preview.url), h('span', { class: 'muted' }, preview.site || '')), x);
+  }
+  function checkLink() {
+    const url = files.length ? '' : firstUrl(area.value);
+    if (!url) { if (preview) { preview = null; renderPreview(); } previewFor = ''; return; }
+    if (url === previewFor || '-' + url === previewFor) return;
+    previewFor = url;
+    get('/api/preview?url=' + encodeURIComponent(url)).then((p) => {
+      if (previewFor !== url) return;
+      let image = null;
+      if (p.image) { const bin = atob(p.image); image = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) image[i] = bin.charCodeAt(i); }
+      preview = { url, title: p.title || '', desc: p.description || '', site: p.site || '', image };
+      renderPreview();
+    }).catch(() => { /* no preview for this link: the text goes as it is */ });
+  }
+
+  area.addEventListener('input', () => {
+    grow();
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(checkLink, 700);
+  });
   area.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = area.value.trim();
-    if (!text) return;
+    if (!text && !files.length) return;
+    if (tooLong(text)) { toast('This message is too long. Please split it in two.', 'error'); return; }
+    if (files.length) sendDraft(convId, { kind: 'media', files: files.slice(), text });
+    else sendDraft(convId, { kind: 'text', text, preview: preview && firstUrl(text) === preview.url ? preview : null });
+    files = [];
+    preview = null;
+    previewFor = '';
+    renderTray();
+    renderPreview();
     area.value = '';
     grow();
-    sendText(convId, text);
   });
   return form;
 }
@@ -193,6 +340,8 @@ export function createThread(convId) {
   const more = menu({
     label: 'More', ariaLabel: 'More options for this conversation',
     items: [
+      { label: 'Photos and videos', icon: 'gallery', onSelect: () => openGallery(convId) },
+      { label: 'Send code', icon: 'code', onSelect: () => openCodeDialog(convId) },
       { label: 'Safety number', icon: 'shield', onSelect: () => togglePanel(true) },
       { label: 'Text size', icon: 'text', submenu: sizeItems },
       { label: 'Clear history', icon: 'trash', danger: true, onSelect: askClear }

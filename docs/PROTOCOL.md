@@ -80,13 +80,51 @@ convKey  = HKDF(shared, salt = utf8(convId), info = "commu/v1/conv")   -> AES-GC
 
 `convId` is the conversation's id string from the server. Both sides derive the same key; the server cannot.
 
-Message plaintext is UTF-8 JSON: `{"t":"text","body":"..."}` (`t` leaves room for later types).
+Message plaintext is UTF-8 JSON, one of (unknown `t` values are shown as "not supported yet"):
+
+```
+{"t":"text",  "body":"...", "preview"?: {url, title, desc, site, img?: att}}   link preview, see 4.2
+{"t":"media", "body"?:"caption", "items":[att, ...]}                          1 to 10 photos/videos, see 4.1
+{"t":"code",  "lang":"python", "body":"..."}                                  a code snippet
+```
+
 Padding: append `0x00` bytes so the JSON length is a multiple of 32 before encrypting; the reader trims trailing
 `0x00`. Envelope on the wire:
 
 ```
 { "iv": b64u(12), "ct": b64u(AES-GCM(convKey, iv, padded, aad = "commu/v1/msg|" + convId + "|" + senderUsername)) }
 ```
+
+### 4.1 Attachments (photos, videos, preview pictures)
+
+Every file is encrypted in the browser with its **own** random key; the key travels only inside the encrypted
+message, so the server stores ciphertext it has no key for and learns only sizes.
+
+```
+fileKey = 32 random bytes (one per file)
+blob    = iv(12) || AES-GCM(fileKey, iv, bytes, aad = "commu/v1/att")
+att     = {id, key: b64u(fileKey), mime, size, w?, h?, dur?, thumb?: {id, key, mime, w, h}}
+```
+
+Before encrypting, the sender's browser makes the file smaller and strips metadata (EXIF, GPS): photos are redrawn
+to at most 2048 px on the long side as WebP (JPEG where the browser cannot), plus a thumbnail of at most 480 px; GIFs
+up to 8 MB are kept as they are. Videos are re-recorded at most 1280 px / ~1.5 Mbit/s where the browser can
+(MediaRecorder, MP4 when supported, else WebM), with a 480 px poster thumbnail; otherwise they are sent as they are.
+A file is at most 100 MB after this. Readers accept only `image/jpeg|png|webp|gif` and `video/mp4|webm|quicktime`
+as `mime` (anything else is shown as "cannot be shown"), never SVG or HTML.
+
+The sender uploads each encrypted blob (6.3), gets its `id`, then sends the message with the list of ids it uses, so
+the server can link the files to the message: clearing a conversation deletes its files, and files never linked to a
+message are deleted after 24 hours.
+
+### 4.2 Link previews
+
+When the sender's message contains a link, their browser asks the server for a preview (`GET /api/preview`, 6.3).
+The server fetches the page itself (never a private, loopback or link-local address; 3 redirects at most; HTML only;
+512 KiB; picture at most 2 MiB) and returns title, description, site and picture. The sender's browser redraws the
+picture as a small thumbnail, encrypts it as an attachment and puts the preview inside the encrypted message. So the
+server learns which link the **sender** previewed (not who it was sent to, not the message); the reader's browser
+makes no request to the linked site until the link is opened. Links open in a new tab with no referrer.
 
 **Safety number** (shown as 12 groups of 5 digits): `d0 = SHA-256(sorted([pubA, pubB]) concatenated)`, then
 `d_k = SHA-256(d0 || byte(k))` for k = 1, 2; the 96 bytes `d0||d1||d2` give 12 big-endian uint32 values, each
@@ -176,10 +214,13 @@ messages have empty `iv`/`ct`).
 |---|---|---|
 | `GET /api/conversations` | | `[conversation]`, most recent first |
 | `GET /api/conversations/{id}/messages?before=<id>&limit=<n≤100>` | | `[message]` ascending |
-| `POST /api/conversations/{id}/messages` | `{iv,ct}` (ct ≤ 16 KiB) | `201 {id,at}` |
+| `POST /api/conversations/{id}/messages` | `{iv,ct,att?:[id]}` (ct ≤ 48 KiB, ≤ 30 attachment ids: the caller's own, unlinked uploads in this conversation) | `201 {id,at}`. `400 bad_attachment` |
+| `POST /api/conversations/{id}/attachments` | raw encrypted bytes, `Content-Type: application/octet-stream`, ≤ 100 MB | `201 {id}`. `413 too_large`, `507 storage_full` (each member holds at most 4 GB of files) |
+| `GET /api/attachments/{id}` | | the encrypted bytes (members of its conversation only, else `404`), cacheable: they never change |
+| `GET /api/preview?url=` | | `{url,title,description,site,image?:b64,image_type?}` (4.2). `400 bad_link`, `422 no_preview`, `429 slow_down` (60 per hour per member) |
 | `POST /api/conversations/{id}/read` | `{upto}` | `204`. Reading implies delivery. The peer gets a `receipt` event |
 | `POST /api/conversations/{id}/delivered` | `{upto}` | `204`. Sent by a device as soon as it holds the peer's messages up to `upto`; the peer gets a `receipt` event |
-| `POST /api/conversations/{id}/clear` | | `204`. Deletes every message for both people, leaves one `clear` marker |
+| `POST /api/conversations/{id}/clear` | | `204`. Deletes every message and file for both people, leaves one `clear` marker |
 | `POST /api/clear-all` | | `204` (clears every conversation of the caller) |
 
 ### 6.4 Account
@@ -188,7 +229,7 @@ messages have empty `iv`/`ct`).
 |---|---|
 | `GET /api/sessions` | `[{id,label,created_at,last_seen,current}]` |
 | `DELETE /api/sessions/{id}` | `204` (not the current one; use logout) |
-| `GET /api/stats` | `{conversations,messages,bytes}` of ciphertext held for the caller |
+| `GET /api/stats` | `{conversations,messages,bytes,files,file_bytes}` of ciphertext held for the caller |
 | `GET /api/ice` | `{iceServers:[{urls:[...],username,credential}],ttl}` |
 | `GET /healthz` | `ok` (no auth, no gate) |
 

@@ -4,6 +4,8 @@ import { get, post, del, plainError } from './api.js';
 import * as socket from './ws.js';
 import { toast } from './ui.js';
 import { play } from './sounds.js';
+import { uploadBlob } from './attach.js';
+import { preparePhoto, prepareVideo, prepareThumb, isVideoFile, MAX_ITEMS } from './media.js';
 
 export const S = {
   me: null,            // { id, username }
@@ -47,16 +49,65 @@ export function getConvKey(conv) {
   return S.keys.get(id);
 }
 
+/* ---------- message payloads (PROTOCOL.md 4): checked, because they come from the other person ---------- */
+
+const ATT_ID = /^[A-Za-z0-9_-]{24}$/;
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+const num = (v) => (Number.isFinite(v) && v > 0 && v < 1e9 ? Math.round(v) : 0);
+
+function cleanRef(a) {
+  if (!a || typeof a !== 'object' || !ATT_ID.test(a.id) || typeof a.key !== 'string' || a.key.length !== 43) return null;
+  return { id: a.id, key: a.key, mime: str(a.mime, 40), size: num(a.size), w: num(a.w), h: num(a.h), dur: num(a.dur) };
+}
+
+function safeUrl(u) {
+  try {
+    const x = new URL(String(u));
+    return x.protocol === 'http:' || x.protocol === 'https:' ? x.href : '';
+  } catch (e) { return ''; }
+}
+
+/** -> { type: 'text'|'media'|'code'|'unknown', text, ... } */
+export function readPayload(obj) {
+  if (!obj || typeof obj !== 'object') return { type: 'unknown', text: '' };
+  if (obj.t === 'text') {
+    const out = { type: 'text', text: str(obj.body, 40000) };
+    const p = obj.preview;
+    const url = p && safeUrl(p.url);
+    if (url) out.preview = { url, title: str(p.title, 200), desc: str(p.desc, 300), site: str(p.site, 80), img: cleanRef(p.img) };
+    return out;
+  }
+  if (obj.t === 'media' && Array.isArray(obj.items)) {
+    const items = obj.items.slice(0, MAX_ITEMS).map((it) => {
+      const ref = cleanRef(it);
+      if (!ref) return null;
+      ref.kind = /^video\//.test(ref.mime) ? 'video' : 'image';
+      ref.thumb = cleanRef(it.thumb);
+      return ref;
+    }).filter(Boolean);
+    return { type: 'media', text: str(obj.body, 4000), items };
+  }
+  if (obj.t === 'code') return { type: 'code', text: str(obj.body, 40000), lang: str(obj.lang, 20) };
+  return { type: 'unknown', text: '' };
+}
+
 async function decorate(conv, m) {
   if (m.kind === 'clear') return { ...m, text: '' };
   try {
     const key = await getConvKey(conv);
     const obj = await C.decryptMessage(key, conv.id, m.sender, { iv: m.iv, ct: m.ct });
-    const text = obj && obj.t === 'text' ? String(obj.body) : 'This kind of message is not supported yet.';
-    return { ...m, text };
+    return { ...m, ...readPayload(obj) };
   } catch (e) {
     return { ...m, text: '', bad: true };
   }
+}
+
+function mediaWords(items) {
+  const photos = items.filter((i) => i.kind === 'image').length;
+  const videos = items.length - photos;
+  const part = (n, one, many) => (n === 1 ? one : n + ' ' + many);
+  if (photos && videos) return part(photos, 'Photo', 'photos') + ' and ' + part(videos, 'video', 'videos');
+  return videos ? part(videos, 'Video', 'videos') : part(photos, 'Photo', 'photos');
 }
 
 export function previewOf(m) {
@@ -64,7 +115,11 @@ export function previewOf(m) {
   if (m.kind === 'clear') return 'History cleared';
   if (m.bad) return 'Message could not be opened';
   const who = m.sender === S.me.username ? 'You: ' : '';
-  return who + m.text.replace(/\s+/g, ' ').trim().slice(0, 80);
+  let what = (m.text || '').replace(/\s+/g, ' ').trim();
+  if (m.type === 'media') what = mediaWords(m.items || []) + (what ? ': ' + what : '');
+  else if (m.type === 'code') what = 'Code' + (m.lang ? ' (' + m.lang + ')' : '');
+  else if (m.type === 'unknown') what = 'A message this app cannot show yet';
+  return who + what.slice(0, 80);
 }
 
 export function rec(convId) {
@@ -212,30 +267,102 @@ export async function loadMessages(convId, older = false) {
 
 let tmpSeq = 0;
 
-export async function sendText(convId, text, retryOf) {
+/**
+ * Turns a draft into the encrypted payload, uploading files first.
+ * draft: { kind: 'text', text, preview? } | { kind: 'code', lang, text } | { kind: 'media', files: [File], text }
+ */
+async function buildPayload(convId, draft, tmp, update) {
+  const att = [];
+  const up = async (blob, label, base, span) => {
+    const ref = await uploadBlob(convId, blob, (p) => update(label, base + p * span));
+    att.push(ref.id);
+    return ref;
+  };
+  if (draft.kind === 'code') return { obj: { t: 'code', lang: draft.lang || 'plaintext', body: draft.text }, att };
+  if (draft.kind === 'text') {
+    const obj = { t: 'text', body: draft.text };
+    const p = draft.preview;
+    if (p && p.url) {
+      obj.preview = { url: p.url, title: p.title || '', desc: p.desc || '', site: p.site || '' };
+      if (p.image) {
+        try {
+          const t = await prepareThumb(p.image);
+          const ref = await up(t.blob, 'Sending...', 0, 1);
+          obj.preview.img = { id: ref.id, key: ref.key, mime: t.mime, w: t.w, h: t.h };
+        } catch (e) { /* the preview goes without its picture */ }
+      }
+    }
+    return { obj, att };
+  }
+  const items = [];
+  const n = draft.files.length;
+  for (let i = 0; i < n; i++) {
+    const f = draft.files[i];
+    const label = n > 1 ? ' (' + (i + 1) + ' of ' + n + ')' : '';
+    let prep;
+    if (isVideoFile(f)) {
+      update('Getting the video ready' + label + '...', i / n);
+      prep = await prepareVideo(f, (phase, p) => update('Making the video smaller' + label + '... keep this screen open', (i + p * 0.7) / n));
+    } else {
+      update('Getting the photo ready' + label + '...', i / n);
+      prep = await preparePhoto(f);
+    }
+    const thumb = await up(prep.thumb.blob, 'Sending' + label + '...', (i + 0.7) / n, 0.05 / n);
+    const full = await up(prep.blob, 'Sending' + label + '...', (i + 0.75) / n, 0.25 / n);
+    items.push({
+      id: full.id, key: full.key, mime: prep.mime, size: full.size, w: prep.w, h: prep.h, dur: prep.dur || undefined,
+      thumb: { id: thumb.id, key: thumb.key, mime: prep.thumb.mime, w: prep.thumb.w, h: prep.thumb.h }
+    });
+  }
+  const obj = { t: 'media', items };
+  if (draft.text) obj.body = draft.text;
+  return { obj, att };
+}
+
+/** Sends any draft. A "sending" bubble shows progress; on failure it offers Try again (the draft is kept). */
+export async function sendDraft(convId, draft, retryOf) {
   const conv = S.convs.get(convId);
   if (!conv) return;
   const r = rec(convId);
   if (retryOf) r.pending = r.pending.filter((p) => p !== retryOf);
-  const tmp = { id: 'tmp' + (++tmpSeq), sender: S.me.username, kind: 'msg', text, at: Date.now(), pending: true };
+  const shown = draft.kind === 'media'
+    ? { type: 'media', items: [], count: draft.files.length, text: draft.text || '' }
+    : draft.kind === 'code' ? { type: 'code', lang: draft.lang, text: draft.text } : { type: 'text', text: draft.text };
+  const tmp = { id: 'tmp' + (++tmpSeq), sender: S.me.username, kind: 'msg', at: Date.now(), pending: true, draft, ...shown };
   r.pending.push(tmp);
   emit('conv:' + convId, { type: 'messages', sent: true });
+  let lastEmit = 0;
+  const update = (label, p) => {
+    tmp.status = label;
+    tmp.progress = p;
+    const now = Date.now();
+    if (now - lastEmit > 250) { lastEmit = now; emit('conv:' + convId, { type: 'progress', tmp }); }
+  };
   try {
+    const { obj, att } = await buildPayload(convId, draft, tmp, update);
     const key = await getConvKey(conv);
-    const env = await C.encryptMessage(key, convId, S.me.username, { t: 'text', body: text });
-    const res = await post('/api/conversations/' + convId + '/messages', env);
+    const env = await C.encryptMessage(key, convId, S.me.username, obj);
+    tmp.ct = env.ct; // lets the live echo of this very message replace the bubble
+    const res = await post('/api/conversations/' + convId + '/messages', att.length ? { ...env, att } : env);
     r.pending = r.pending.filter((p) => p !== tmp);
-    const m = { id: res.id, sender: S.me.username, kind: 'msg', iv: env.iv, ct: env.ct, at: res.at, text };
+    const m = { id: res.id, sender: S.me.username, kind: 'msg', iv: env.iv, ct: env.ct, at: res.at, ...readPayload(obj) };
     insert(r, m);
     setLast(conv, m);
     play('sent');
   } catch (e) {
     tmp.pending = false;
     tmp.failed = true;
-    tmp.error = plainError(e);
+    tmp.error = e && e.message === 'video_too_big' ? 'This video is too long to send (over 100 MB). Try a shorter one.'
+      : e && /cannot_read/.test(e.message || '') ? 'This file could not be opened. Is it a photo or a video?' : plainError(e);
   }
   emit('conv:' + convId, { type: 'messages', sent: true });
   emit('convs');
+}
+
+export const sendText = (convId, text) => sendDraft(convId, { kind: 'text', text });
+
+export function retrySend(convId, tmp) {
+  return sendDraft(convId, tmp.draft, tmp);
 }
 
 export function discardFailed(convId, tmp) {
@@ -354,7 +481,7 @@ async function onMsg(ev) {
   // The server echoes our own messages to every socket, this tab included. If the echo beats the POST answer,
   // drop the matching "sending" bubble so it is not shown twice.
   if (mine) {
-    const i = r.pending.findIndex((p) => p.pending && p.text === m.text);
+    const i = r.pending.findIndex((p) => p.pending && p.ct && p.ct === m.ct);
     if (i >= 0) r.pending.splice(i, 1);
   }
   const fresh = r.loaded ? insert(r, m) : !r.list.some((x) => x.id === m.id);

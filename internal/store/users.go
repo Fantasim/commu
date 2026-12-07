@@ -214,7 +214,10 @@ func (s *Store) PurgeExpired(ctx context.Context) error {
 			return fmt.Errorf("purge: %w", err)
 		}
 	}
-	return purgeFailures(ctx, s.db)
+	if err := purgeFailures(ctx, s.db); err != nil {
+		return err
+	}
+	return s.purgeAttachments(ctx)
 }
 
 // InviteInfo says whether the code is open (unused, not expired) and who made it ("" = the operator).

@@ -93,6 +93,18 @@ test('createAccountMaterial produces a consistent registration body', async () =
   assert.equal(C.b64u(await C.rawPubFromPrivate(priv)), b.pub);
 });
 
+test('attachments: per-file key, round trip, tamper and wrong key fail', async () => {
+  const data = new Uint8Array(100000).map((_, i) => (i * 31) & 255);
+  const a = await C.encryptFile(data);
+  const b = await C.encryptFile(data);
+  assert.notEqual(a.key, b.key, 'one key per file');
+  assert.equal(a.blob.length, 12 + data.length + 16);
+  assert.deepEqual(await C.decryptFile(a.blob, a.key), data);
+  const bad = a.blob.slice(); bad[500] ^= 1;
+  await assert.rejects(C.decryptFile(bad, a.key));
+  await assert.rejects(C.decryptFile(a.blob, b.key));
+});
+
 async function twoParties() {
   const a = await C.generateIdentity();
   const b = await C.generateIdentity();

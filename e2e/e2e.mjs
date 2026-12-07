@@ -38,7 +38,7 @@ const invite = () => /Invite code: (\S+)/.exec((REMOTE ? execFileSync('sh', ['-c
 
 const browser = await chromium.launch({
   executablePath: CHROME, headless: true,
-  args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+  args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
 });
 const problems = [];
 let failed = 0;
@@ -302,6 +302,125 @@ await step('ending the call ends it for both', async () => {
   await bobby.page.locator('.call').waitFor({ state: 'detached', timeout: 15000 });
 });
 
+await step('photo + video: made smaller in the browser, encrypted, shown in a grid, viewer and gallery', async () => {
+  const a = alice.page, b = bobby.page;
+  await a.locator('.conv', { hasText: 'bobby' }).click();
+  await b.locator('.conv', { hasText: 'alice' }).click();
+  // A big photo (3000x2000) and a 1080p video, made in the page like a phone camera would.
+  const files = await a.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 3000; c.height = 2000;
+    const g = c.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 3000, 2000);
+    grad.addColorStop(0, '#2a7'); grad.addColorStop(1, '#a27');
+    g.fillStyle = grad; g.fillRect(0, 0, 3000, 2000);
+    g.fillStyle = '#fff'; g.font = '200px sans-serif'; g.fillText('Commu photo', 400, 1000);
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const v = document.createElement('canvas');
+    v.width = 1920; v.height = 1080;
+    const vg = v.getContext('2d');
+    const rec = new MediaRecorder(v.captureStream(30), { mimeType: 'video/webm', videoBitsPerSecond: 8_000_000 });
+    const chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    const done = new Promise((r) => { rec.onstop = r; });
+    rec.start(200);
+    const t0 = performance.now();
+    await new Promise((resolve) => {
+      const frame = () => {
+        const t = performance.now() - t0;
+        vg.fillStyle = 'hsl(' + (t / 10 % 360) + ',70%,40%)'; vg.fillRect(0, 0, 1920, 1080);
+        for (let i = 0; i < 300; i++) { vg.fillStyle = 'hsl(' + (i * 37 % 360) + ',80%,60%)'; vg.fillRect((i * 97 + t) % 1920, (i * 53) % 1080, 40, 40); }
+        if (t < 2500) requestAnimationFrame(frame); else resolve();
+      };
+      frame();
+    });
+    rec.stop();
+    await done;
+    const webm = new Blob(chunks, { type: 'video/webm' });
+    const b64 = async (blob) => { const u8 = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+    return { png: await b64(png), pngSize: png.size, webm: await b64(webm), webmSize: webm.size };
+  });
+  await a.getByRole('button', { name: 'Add a photo, video or code' }).click();
+  const chooser = a.waitForEvent('filechooser');
+  await a.getByRole('menuitem', { name: 'Photo or video' }).click();
+  await (await chooser).setFiles([
+    { name: 'big.png', mimeType: 'image/png', buffer: Buffer.from(files.png, 'base64') },
+    { name: 'clip.webm', mimeType: 'video/webm', buffer: Buffer.from(files.webm, 'base64') }
+  ]);
+  await a.locator('.tray-item').nth(1).waitFor(T);
+  await a.getByLabel('Write a message to bobby', { exact: true }).fill('Holiday pictures');
+  await shot(a, '16-tray.png');
+  await a.getByRole('button', { name: 'Send', exact: true }).click();
+  await a.locator('.msg.pending .send-progress').first().waitFor(T);
+  await shot(a, '17-sending.png');
+  const tiles = b.locator('.msg.in .media-grid .media-tile');
+  await tiles.nth(1).waitFor({ timeout: 60000 });
+  await b.locator('.msg.in', { hasText: 'Holiday pictures' }).waitFor(T);
+  await b.waitForFunction(() => [...document.querySelectorAll('.msg.in .media-tile img')].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 15000 });
+  await shot(b, '18-media-received.png');
+  // Viewer: the photo is at most 2048 px wide now; Next shows the video.
+  await tiles.first().click();
+  const viewer = b.getByRole('dialog', { name: 'Photos and videos' });
+  await viewer.locator('img.viewer-media').waitFor(T);
+  const w = await viewer.locator('img.viewer-media').evaluate((i) => new Promise((r) => (i.complete ? r(i.naturalWidth) : (i.onload = () => r(i.naturalWidth)))));
+  if (!(w > 0 && w <= 2048)) throw new Error('photo must be resized to 2048 px at most, got ' + w);
+  await viewer.getByText('1 of 2').waitFor(T);
+  await shot(b, '19-viewer.png');
+  await viewer.getByRole('button', { name: 'Next' }).click();
+  await viewer.locator('video.viewer-media').waitFor(T);
+  const vw = await viewer.locator('video.viewer-media').evaluate((v) => new Promise((r) => (v.videoWidth ? r(v.videoWidth) : (v.onloadedmetadata = () => r(v.videoWidth)))));
+  if (!(vw > 0 && vw <= 1280)) throw new Error('video must be made smaller (<= 1280 px), got ' + vw);
+  await b.keyboard.press('Escape');
+  // Gallery from the conversation menu.
+  await b.getByRole('button', { name: 'More options for this conversation' }).click();
+  await b.getByRole('menuitem', { name: 'Photos and videos' }).click();
+  const gal = b.getByRole('dialog', { name: 'Photos and videos' });
+  await gal.locator('.gallery-grid .media-tile').nth(1).waitFor(T);
+  await shot(b, '20-gallery.png');
+  await b.keyboard.press('Escape');
+  if (REMOTE) return;
+  // On the server: four files (two pictures, two thumbnails), all ciphertext, linked to the message.
+  const out = execFileSync('python3', ['-c', `
+import sqlite3, os
+c=sqlite3.connect('${dataDir}/commu.db')
+rows=c.execute("select id, size, message_id from attachments").fetchall()
+assert len(rows)==4 and all(r[2] for r in rows), rows
+for r in rows:
+    b=open('${dataDir}/attachments/'+r[0],'rb').read()
+    assert len(b)==r[1]
+    assert b'RIFF' not in b[:64] and b'PNG' not in b[:64] and b'webm' not in b[:64].lower() and b'ftyp' not in b[:64] and b'WEBP' not in b[:64], 'plaintext file on disk'
+print('ok', sum(r[1] for r in rows))`]).toString();
+  if (!out.startsWith('ok')) throw new Error(out);
+  console.log('      sent sizes: photo png ' + files.pngSize + ' B, video ' + files.webmSize + ' B -> stored (encrypted, all four files) ' + out.trim().split(' ')[1] + ' B');
+});
+
+await step('code: coloured, Copy button, never run; links are safe and open in a new tab', async () => {
+  const a = alice.page, b = bobby.page;
+  await a.getByRole('button', { name: 'Add a photo, video or code' }).click();
+  await a.getByRole('menuitem', { name: 'Code' }).click();
+  const dlg = a.getByRole('dialog', { name: 'Send code' });
+  await dlg.getByLabel('Your code').fill('#include <stdio.h>\n\nint main(void) {\n  // say hi\n  printf("hi <script>alert(1)</script>\\n");\n  return 0;\n}');
+  if (await dlg.getByLabel('Language').inputValue() !== 'c') throw new Error('C should be detected');
+  await shot(a, '21-code-dialog.png');
+  await dlg.getByRole('button', { name: 'Send code' }).click();
+  const block = b.locator('.msg.in .code-block').last();
+  await block.waitFor(T);
+  await block.locator('.tok-pre', { hasText: '#include' }).waitFor(T);
+  await block.locator('.tok-com', { hasText: 'say hi' }).waitFor(T);
+  if (await b.locator('.msg.in .code-block script').count()) throw new Error('code must never become HTML');
+  await block.getByRole('button', { name: 'Copy this code' }).click();
+  await block.getByText('Copied').waitFor(T);
+  await a.getByLabel('Write a message to bobby', { exact: true }).fill('Look at https://example.com/some/page?x=1, and javascript:alert(1) too');
+  await a.getByLabel('Write a message to bobby', { exact: true }).press('Enter');
+  const msg = b.locator('.msg.in', { hasText: 'Look at' }).last();
+  await msg.waitFor(T);
+  const links = await msg.locator('a.msg-link').evaluateAll((as) => as.map((x) => [x.getAttribute('href'), x.target, x.rel]));
+  if (links.length !== 1 || links[0][0] !== 'https://example.com/some/page?x=1' || links[0][1] !== '_blank' || !/noopener/.test(links[0][2]) || !/noreferrer/.test(links[0][2])) {
+    throw new Error('links: ' + JSON.stringify(links));
+  }
+  await shot(b, '22-code-and-link.png');
+});
+
 await step('either person can clear: gone for both, live', async () => {
   const a = alice.page, b = bobby.page;
   await b.getByRole('button', { name: 'More options for this conversation' }).click();
@@ -315,6 +434,9 @@ import sqlite3
 c=sqlite3.connect('${dataDir}/commu.db')
 rows=c.execute("select kind from messages").fetchall()
 assert [r[0] for r in rows]==['clear'], rows
+assert c.execute("select count(*) from attachments").fetchone()[0]==0
+import os
+assert [f for f in os.listdir('${dataDir}/attachments') if not f.startswith('.')]==[], 'files must be deleted with the conversation'
 print('ok')`]).toString();
   if (!out.startsWith('ok')) throw new Error(out);
   await a.screenshot({ path: SHOTS + '/e2e-06-cleared.png' });

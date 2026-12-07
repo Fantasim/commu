@@ -18,15 +18,17 @@ import (
 )
 
 type env struct {
-	t   *testing.T
-	ts  *httptest.Server
-	st  *store.Store
-	srv *Server
+	t       *testing.T
+	ts      *httptest.Server
+	st      *store.Store
+	srv     *Server
+	dataDir string
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	dir := t.TempDir()
+	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +37,7 @@ func newEnv(t *testing.T) *env {
 	srv := New(cfg, st, fstest.MapFS{"index.html": {Data: []byte("<html>shell</html>")}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &env{t: t, ts: ts, st: st, srv: srv}
+	return &env{t: t, ts: ts, st: st, srv: srv, dataDir: dir}
 }
 
 type person struct {

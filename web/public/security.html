@@ -27,6 +27,7 @@
 
   <nav class="toc" aria-label="Jump to">
     <a href="#messages">Messages</a>
+    <a href="#media">Photos, videos, links</a>
     <a href="#calls">Calls</a>
     <a href="#signin">Signing in</a>
     <a href="#password">Your password</a>
@@ -50,6 +51,21 @@
         <li><strong>One key per conversation,</strong> that only the two of you can make.</li>
         <li><strong>The server stores locked copies</strong> so your history is on all your devices. To the server they are scrambled noise.</li>
         <li><strong>Ticks</strong> show when a message reached your friend and when they read it. The server sees when, never what.</li>
+      </ul>
+    </section>
+
+    <section class="feature" id="media" aria-labelledby="h-media">
+      <div class="feature-head">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
+        <h2 id="h-media">Photos, videos, links and code</h2>
+      </div>
+      <p class="tldr">Locked like messages, each file with its own key.</p>
+      <ul class="facts">
+        <li><strong>Made smaller on your device</strong> before sending. The hidden details in photos, like where they were taken, are removed.</li>
+        <li><strong>Each file gets its own lock,</strong> and its key travels inside your locked message. The server keeps files it cannot open.</li>
+        <li><strong>Link previews</strong> are fetched by the Commu server for you, the sender. It learns the link, not the message or who gets it. Your friend's phone does not visit the site.</li>
+        <li><strong>Code is shown, never run.</strong> Colours and a Copy button, nothing more.</li>
+        <li><strong>Clearing a chat</strong> deletes its photos and videos too.</li>
       </ul>
     </section>
 
@@ -145,6 +161,8 @@
           <li>Usernames</li>
           <li>Who chats with whom</li>
           <li>When messages are sent, delivered and read, and their size</li>
+          <li>The size of each photo or video</li>
+          <li>Links you ask a preview for</li>
           <li>Who is online or in a call</li>
         </ul>
       </div>
@@ -152,6 +170,7 @@
         <h3>It cannot see</h3>
         <ul>
           <li>What any message says</li>
+          <li>Your photos and videos</li>
           <li>What is said or shown in a call</li>
           <li>Your password</li>
           <li>Your unlocked key</li>

@@ -209,6 +209,29 @@ export async function decryptEnv(convKey, convId, sender, callId, env) {
   return JSON.parse(dec.decode(await open(convKey, env, callAad(convId, sender, callId))));
 }
 
+/* ---------- attachments (PROTOCOL.md 4.1): one random key per file ---------- */
+
+const ATT_AAD = enc.encode('commu/v1/att');
+
+/** bytes (Uint8Array or ArrayBuffer) -> { key: b64u(32 bytes), blob: Uint8Array(iv || ciphertext) } */
+export async function encryptFile(bytes) {
+  const raw = randomBytes(32);
+  const key = await subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+  const iv = randomBytes(12);
+  const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: ATT_AAD }, key, bytes));
+  return { key: b64u(raw), blob: concat(iv, ct) };
+}
+
+/** The reverse; throws if the key is wrong or a single byte changed. */
+export async function decryptFile(blob, keyB64) {
+  const raw = unb64u(keyB64);
+  if (raw.length !== 32) throw new Error('bad_key');
+  const data = blob instanceof Uint8Array ? blob : new Uint8Array(blob);
+  if (data.length < 12 + 16) throw new Error('bad_file');
+  const key = await subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: ATT_AAD }, key, data.subarray(12)));
+}
+
 /* ---------- safety number and call code ---------- */
 
 /** 12 groups of 5 digits, identical for both people. Pass the two b64u public keys in any order. */

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"commu/internal/config"
+	"commu/internal/preview"
 	"commu/internal/store"
 )
 
@@ -33,19 +34,23 @@ const (
 
 // Server is the HTTP application.
 type Server struct {
-	cfg    config.Config
-	st     *store.Store
-	hub    *Hub
-	log    *slog.Logger
-	static fs.FS
-	askLim *limiter
+	cfg     config.Config
+	st      *store.Store
+	hub     *Hub
+	log     *slog.Logger
+	static  fs.FS
+	askLim  *limiter
+	prevLim *limiter
+	preview *preview.Fetcher
 }
 
 // New builds the server. static is the embedded frontend (its root holds index.html).
 func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Server {
 	return &Server{
 		cfg: cfg, st: st, hub: NewHub(), log: log, static: static,
-		askLim: newLimiter(30, time.Hour),
+		askLim:  newLimiter(30, time.Hour),
+		prevLim: newLimiter(60, time.Hour),
+		preview: preview.New(),
 	}
 }
 
@@ -86,6 +91,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/messages", s.authed(s.handleMessages))
 	mux.HandleFunc("POST /api/conversations/{id}/messages", s.authed(s.handleSend))
 	mux.HandleFunc("POST /api/conversations/{id}/read", s.authed(s.handleRead))
+	mux.HandleFunc("POST /api/conversations/{id}/attachments", s.authed(s.handleUpload))
+	mux.HandleFunc("GET /api/attachments/{id}", s.authed(s.handleAttachment))
+	mux.HandleFunc("GET /api/preview", s.authed(s.handlePreview))
 	mux.HandleFunc("POST /api/conversations/{id}/delivered", s.authed(s.handleDelivered))
 	mux.HandleFunc("POST /api/conversations/{id}/clear", s.authed(s.handleClear))
 	mux.HandleFunc("POST /api/clear-all", s.authed(s.handleClearAll))

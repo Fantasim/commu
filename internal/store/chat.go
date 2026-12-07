@@ -148,14 +148,31 @@ WHERE c.user_a = ?1 OR c.user_b = ?1`, userID)
 	return out, rows.Err()
 }
 
-// AddMessage stores a ciphertext message.
-func (s *Store) AddMessage(ctx context.Context, convID string, senderID int64, senderName, iv, ct string) (*Message, error) {
+// AddMessage stores a ciphertext message and links the attachments it uses (the sender's own, unlinked uploads in
+// this conversation). Any other id fails the whole message with ErrBadAttachment.
+func (s *Store) AddMessage(ctx context.Context, convID string, senderID int64, senderName, iv, ct string, att []string) (*Message, error) {
 	m := &Message{Sender: senderName, Kind: "msg", IV: iv, CT: ct, At: nowMs()}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO messages (conv_id, sender_id, kind, iv, ct, at) VALUES (?,?,?,?,?,?)`, convID, senderID, m.Kind, iv, ct, m.At)
+	err := withTx(ctx, s.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO messages (conv_id, sender_id, kind, iv, ct, at) VALUES (?,?,?,?,?,?)`, convID, senderID, m.Kind, iv, ct, m.At)
+		if err != nil {
+			return fmt.Errorf("insert message: %w", err)
+		}
+		m.ID, _ = res.LastInsertId()
+		for _, id := range att {
+			res, err := tx.ExecContext(ctx, `UPDATE attachments SET message_id = ? WHERE id = ? AND conv_id = ? AND uploader_id = ? AND message_id IS NULL`,
+				m.ID, id, convID, senderID)
+			if err != nil {
+				return fmt.Errorf("link attachment: %w", err)
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				return ErrBadAttachment
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("insert message: %w", err)
+		return nil, err
 	}
-	m.ID, _ = res.LastInsertId()
 	return m, nil
 }
 
@@ -223,9 +240,14 @@ func (s *Store) markReceipt(ctx context.Context, convID string, userID, delivere
 // Clear deletes every message of the conversation and leaves one marker. Both members lose the history.
 func (s *Store) Clear(ctx context.Context, convID string, byID int64, byName string) (*Message, error) {
 	var marker *Message
+	var files []string
 	err := withTx(ctx, s.db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE conv_id = ?`, convID); err != nil {
 			return fmt.Errorf("delete messages: %w", err)
+		}
+		var err error
+		if files, err = deleteAttachmentRows(ctx, tx, `conv_id = ?`, convID); err != nil {
+			return err
 		}
 		m := &Message{Sender: byName, Kind: "clear", At: nowMs()}
 		res, err := tx.ExecContext(ctx, `INSERT INTO messages (conv_id, sender_id, kind, iv, ct, at) VALUES (?,?,?,?,?,?)`, convID, byID, m.Kind, "", "", m.At)
@@ -239,6 +261,9 @@ func (s *Store) Clear(ctx context.Context, convID string, byID int64, byName str
 		}
 		return nil
 	})
+	if err == nil {
+		s.removeFiles(files)
+	}
 	return marker, err
 }
 
@@ -265,6 +290,8 @@ type Stats struct {
 	Conversations int   `json:"conversations"`
 	Messages      int   `json:"messages"`
 	Bytes         int64 `json:"bytes"`
+	Files         int   `json:"files"`
+	FileBytes     int64 `json:"file_bytes"`
 }
 
 // Stats returns ciphertext totals across the user's conversations.
@@ -277,6 +304,12 @@ FROM messages m JOIN conversations c ON c.id = m.conv_id
 WHERE m.kind = 'msg' AND (c.user_a = ?1 OR c.user_b = ?1)`, userID).Scan(&st.Conversations, &st.Messages, &st.Bytes)
 	if err != nil {
 		return st, fmt.Errorf("stats: %w", err)
+	}
+	err = s.db.QueryRowContext(ctx, `
+SELECT COUNT(a.id), COALESCE(SUM(a.size), 0) FROM attachments a JOIN conversations c ON c.id = a.conv_id
+WHERE a.message_id IS NOT NULL AND (c.user_a = ?1 OR c.user_b = ?1)`, userID).Scan(&st.Files, &st.FileBytes)
+	if err != nil {
+		return st, fmt.Errorf("file stats: %w", err)
 	}
 	return st, nil
 }

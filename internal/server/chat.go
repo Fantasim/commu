@@ -10,7 +10,10 @@ import (
 	"github.com/pion/turn/v4"
 )
 
-const maxCiphertext = 16 << 10 // 16 KiB of base64, ~12 KiB of padded plaintext
+const (
+	maxCiphertext = 48 << 10 // 48 KiB of base64, ~36 KiB of padded plaintext (long code snippets)
+	maxMessageAtt = 30       // attachment ids one message may link (10 items, each with a thumbnail, plus a preview picture)
+)
 
 // member loads the conversation if the caller belongs to it; strangers get a plain 404.
 func (s *Server) member(w http.ResponseWriter, r *http.Request) (*store.Conversation, bool) {
@@ -57,17 +60,28 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	sess := sessionOf(r)
 	var body struct {
-		IV string `json:"iv"`
-		CT string `json:"ct"`
+		IV  string   `json:"iv"`
+		CT  string   `json:"ct"`
+		Att []string `json:"att"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if _, ok := decodeLen(body.IV, 12); !ok || !validB64(body.CT, maxCiphertext) {
+	if _, ok := decodeLen(body.IV, 12); !ok || !validB64(body.CT, maxCiphertext) || len(body.Att) > maxMessageAtt {
 		apiError(w, http.StatusBadRequest, "bad_request", "That message could not be sent.")
 		return
 	}
-	m, err := s.st.AddMessage(r.Context(), c.ID, sess.UserID, sess.Username, body.IV, body.CT)
+	for _, id := range body.Att {
+		if !store.ValidAttachmentID(id) {
+			apiError(w, http.StatusBadRequest, "bad_attachment", "A photo or video of that message is missing. Please send it again.")
+			return
+		}
+	}
+	m, err := s.st.AddMessage(r.Context(), c.ID, sess.UserID, sess.Username, body.IV, body.CT, body.Att)
+	if errors.Is(err, store.ErrBadAttachment) {
+		apiError(w, http.StatusBadRequest, "bad_attachment", "A photo or video of that message is missing. Please send it again.")
+		return
+	}
 	if err != nil {
 		s.internal(w, "add message", err)
 		return

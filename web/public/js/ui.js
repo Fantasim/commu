@@ -144,7 +144,10 @@ export function menu({ label, iconName, ariaLabel, items, className = '' }) {
     let left = b.right - p.width;
     left = Math.max(margin, Math.min(left, innerWidth - p.width - margin));
     let top = b.bottom + 6;
-    pop.style.maxHeight = Math.max(160, innerHeight - top - margin) + 'px';
+    const below = innerHeight - top - margin;
+    const above = b.top - 6 - margin;
+    if (p.height > below && above > below) top = Math.max(margin, b.top - 6 - Math.min(p.height, above)); // open upward
+    pop.style.maxHeight = Math.max(160, top > b.top ? below : above) + 'px';
     pop.style.left = left + 'px';
     pop.style.top = top + 'px';
   }
