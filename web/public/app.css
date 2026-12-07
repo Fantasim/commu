@@ -532,6 +532,9 @@ body.in-call { overflow: hidden; }
 .msg.has-media { padding: .35rem .35rem .5rem; }
 .msg.has-media .msg-text, .msg.has-media .msg-time { padding: 0 .55rem; }
 .msg-link { color: var(--mint); text-decoration: underline; overflow-wrap: anywhere; }
+.short-link { display: flex; min-width: 0; max-width: 100%; margin-bottom: .1rem; font-size: 1rem; white-space: nowrap; }
+.short-host { flex: none; font-weight: 600; }
+.short-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
 .msg.out .msg-link { color: #C9F7E1; }
 .media-sending { display: inline-flex; gap: .5rem; align-items: center; }
 .send-progress { display: inline-flex; flex-direction: column; gap: .3rem; min-width: 12rem; }

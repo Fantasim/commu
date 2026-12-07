@@ -46,6 +46,16 @@ function linkify(text) {
   return out;
 }
 
+/** "youtube.com/watch?v=dQw4w9..." on one line, the whole address in the tooltip; it opens the link. */
+function shortLink(url) {
+  const href = safeHref(url);
+  if (!href) return h('p', { class: 'msg-text' }, url);
+  const u = new URL(href);
+  const rest = (u.pathname === '/' ? '' : u.pathname) + u.search;
+  return h('a', { class: 'msg-link short-link', href, target: '_blank', rel: 'noopener noreferrer nofollow', title: href },
+    h('span', { class: 'short-host' }, u.host.replace(/^www\./, '')), rest ? h('span', { class: 'short-rest' }, rest) : null);
+}
+
 /* ---------- code ---------- */
 
 const COLLAPSE_LINES = 18;
@@ -204,9 +214,9 @@ export function messageContent(m, convId) {
   }
   const text = (m.text || '').trim();
   const card = m.preview ? previewCard(m.preview) : null;
-  // A link sent on its own: the card says it all (it opens the link), no need to repeat the long address above it.
+  // A link sent on its own: a short, tidy address (domain + start of the path, one line) above the card.
   const linkOnly = card && text && firstUrl(text) === text;
-  const out = linkOnly ? [] : richText(m.text || '');
+  const out = linkOnly ? [shortLink(text)] : richText(m.text || '');
   if (card) out.push(card);
   return out;
 }
