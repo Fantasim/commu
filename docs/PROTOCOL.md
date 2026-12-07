@@ -10,7 +10,10 @@ Times are Unix milliseconds (`at`).
 
 The server stores and relays **ciphertext only**. Every key that can read a message is created and used in the
 browser (WebCrypto only, no third-party crypto code). The server knows: usernames, who talks to whom, message
-times and sizes, who is online. It never receives a passphrase, a private key, a recovery key, or any plaintext.
+times and sizes, who is online. It never receives a password, a private key, or any plaintext.
+
+Accounts are a name and a password, nothing else. There is **no recovery**: a forgotten password cannot be reset
+by anyone, the account's history stays locked for good, and the person makes a new account.
 
 ## 2. Primitives (WebCrypto names)
 
@@ -22,8 +25,8 @@ times and sizes, who is online. It never receives a passphrase, a private key, a
 | Identity key | ECDH P-256 |
 | Hashes | SHA-256 |
 
-Passphrases are normalised with `String.prototype.normalize("NFKC")` then UTF-8 encoded. Minimum 10 characters
-(enforced in the browser; the server cannot know).
+Passwords (called "passphrase" in the code) are normalised with `String.prototype.normalize("NFKC")` then UTF-8
+encoded. Minimum 10 characters (enforced in the browser; the server cannot know).
 
 ## 3. Account keys
 
@@ -40,18 +43,31 @@ The private key is exported as PKCS#8 and wrapped:
 wrap_pass = iv(12) || AES-GCM(kek, iv, pkcs8, aad = "commu/v1/idkey/" + username)
 ```
 
-Recovery key: 20 random bytes shown to the user as Crockford base32 in 8 groups of 4 (`ABCD-EFGH-...`, 32 chars).
-
-```
-rk_kek  = HKDF(rkBytes, info="commu/v1/rk-kek")
-rk_auth = HKDF(rkBytes, info="commu/v1/rk-auth")
-wrap_rk = iv(12) || AES-GCM(rk_kek, iv, pkcs8, aad = "commu/v1/idkey/" + username)
-```
-
 The server stores: `kdf{salt,iter}`, `SHA-256(auth_salt || auth)` and `auth_salt` (its own random salt), `pub`,
-`wrap_pass`, `wrap_rk`, the same hash scheme for `rk_auth`. After sign-in the browser keeps the private key as a
-**non-extractable** `CryptoKey` in IndexedDB so a page reload does not ask for the passphrase again. "Lock" and
-"Sign out" delete it.
+`wrap_pass`. After sign-in the browser keeps the private key as a **non-extractable** `CryptoKey` in IndexedDB so a
+page reload does not ask for the password again. "Lock" and "Sign out" delete it.
+
+### 3.1 Adding a device with a QR code
+
+A signed-in device can hand the account to another device (a phone) without the password being typed there. The
+person types the password once on the signed-in device: it unwraps `wrap_pass` (from `GET /api/me`) as an
+extractable key for a moment, which also proves the password. Then:
+
+```
+ls      = 32 random bytes, made on the signed-in device; it only ever travels inside the QR code
+dl_id   = b64u(HKDF(ls, info="commu/v1/dl-id", 128 bit))
+dl_auth = HKDF(ls, info="commu/v1/dl-auth")                -> 32 bytes
+dl_kek  = HKDF(ls, info="commu/v1/dl-kek")                 -> AES-GCM wrap key
+wrap_dl = iv(12) || AES-GCM(dl_kek, iv, pkcs8, aad = "commu/v1/idkey/" + username)
+QR      = https://<host>/#device=<b64u(ls)>
+```
+
+The signed-in device sends `{id: dl_id, auth: dl_auth, wrap: wrap_dl}`; the server keeps `SHA-256(salt || dl_auth)`
+and `wrap_dl` for 10 minutes, single use, one open link per account. The new device reads the fragment (which never
+reaches the server), derives the same three values, claims the link with `{id, auth}`, receives `wrap_dl` and a
+session, unwraps the key as non-extractable and stores it. History comes from the server as on any device. The server
+only ever sees `dl_id`, `dl_auth` and ciphertext, so it cannot unwrap `wrap_dl`. The QR code is a full key to the
+account for those 10 minutes: the UI says so and only shows it after the password was typed.
 
 Usernames: `^[a-z0-9_-]{3,24}$`, case-folded by the browser before sending.
 
@@ -77,9 +93,9 @@ Padding: append `0x00` bytes so the JSON length is a multiple of 32 before encry
 `mod 100000`, zero-padded to 5 digits. The browser remembers "verified" per peer **and peer public key** in
 `localStorage`; if a peer's public key ever differs from the verified one, show a prominent warning.
 
-Both private keys stay constant for the life of the account (recovery re-wraps the same key), so history stays
-readable on every device and after a passphrase reset. There is no forward secrecy by design: it is the price of
-recoverable history. State this honestly in the UI help.
+Both private keys stay constant for the life of the account, so the history kept on the server stays readable on
+every device of the account. There is no forward secrecy by design: it is the price of a history shared by all
+your devices. State this honestly in the UI help.
 
 ## 5. Calls
 
@@ -112,14 +128,27 @@ with an HTTP status; codes are stable strings the UI maps to plain words.
 | `POST /api/gate` | `{password}` | `204`, sets `commu_gate` (30 days). `401 bad_password`, `429 slow_down` |
 | `POST /api/join` | `{code}` | `200 {inviter}` (`""` when the operator made the code) and a 2-hour `commu_gate`, so an invite link never needs the site password. `400 bad_invite`, `429 slow_down` (10 failures per 15 minutes per IP). Does not sign anyone in |
 | `GET /api/kdf?username=` | | `{salt,iter}`; unknown names get a deterministic fake salt (no enumeration) |
-| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass,rk_auth,wrap_rk}` | `201 {...me, connect?}`, signed in, full 30-day `commu_gate`. `connect` = the inviter's username when the invite was a member's: a pending request from the new member to the inviter now exists (the inviter gets a live `request` event and still has to accept). `400 bad_invite`, `409 name_taken` |
+| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass}` | `201 {...me, connect?}`, signed in, full 30-day `commu_gate`. `connect` = the inviter's username when the invite was a member's: a pending request from the new member to the inviter now exists (the inviter gets a live `request` event and still has to accept). `400 bad_invite`, `409 name_taken` |
 | `POST /api/login` | `{username,auth}` | `200 me` or `401 bad_login` (same for unknown user) |
 | `POST /api/logout` | | `204` |
-| `POST /api/recover/start` | `{username,rk_auth}` | `{pub,wrap_rk}` or `401 bad_login` |
-| `POST /api/recover/finish` | `{username,rk_auth,kdf,auth,wrap_pass}` | `200 me`; all other sessions are ended |
+| `GET /api/me` | | `me` (signed in) |
+| `POST /api/devices/links` | `{id,auth,wrap}` | `201 {expires_at}` (10 min). Replaces the account's other open device link (3.1) |
+| `DELETE /api/devices/links/{id}` | | `204` |
+| `POST /api/devices/claim` | `{id,auth}` | `200 {...me, wrap_dl}`, signed in, full 30-day `commu_gate` (no site password needed). Single use. `404 bad_device_link`. The account's sockets get `device.linked {label}` |
+| `GET /api/site-password` | | `{password}` (signed in): the access password, so members can find it again in Settings |
 
 `me` = `{user:{id,username}, pub, wrap_pass}`. Protected routes need both cookies (`commu_gate`, `commu_session`).
-Rate limits: 5 gate failures per 15 minutes per IP, 10 login/recover failures per 15 minutes per IP and per username.
+`register` with a bad invite answers `400 bad_invite` and counts as a failure (6.1.1).
+
+#### 6.1.1 Brute force
+
+Every failed proof is counted in the database (counters survive a restart) per key: the client IP for the site
+password, invite codes, sign-in and device links, and also the username for sign-in. Up to 5 failures are free; the
+5th and each later failure lock the key for 1, 2, 4, 8... minutes, up to 24 hours for an IP and 1 hour for a username
+(a cap, so nobody can lock a member out for days). A key forgets its failures after 24 hours without one; a
+successful sign-in clears the username's counter. A locked key answers `429 slow_down` with
+`{"retry_after": seconds}` and a `Retry-After` header, before any check, so a guess made while locked is never
+tested. Each failure and each lock is logged with the IP and the kind of check, never the submitted value.
 
 ### 6.2 Invites and contacts
 
@@ -138,7 +167,8 @@ Rate limits: 5 gate failures per 15 minutes per IP, 10 login/recover failures pe
 
 ### 6.3 Conversations and messages
 
-`conversation` = `{id, peer:{username,pub}, created_at, unread, last:null|message}`;
+`conversation` = `{id, peer:{username,pub}, created_at, unread, last:null|message, peer_delivered, peer_read}`
+(`peer_delivered`/`peer_read` = the highest message id the peer's devices received / the peer read: the ticks);
 `message` = `{id, sender, kind:"msg"|"clear", iv, ct, at}` (`id` increases monotonically per server; `clear`
 messages have empty `iv`/`ct`).
 
@@ -147,7 +177,8 @@ messages have empty `iv`/`ct`).
 | `GET /api/conversations` | | `[conversation]`, most recent first |
 | `GET /api/conversations/{id}/messages?before=<id>&limit=<n≤100>` | | `[message]` ascending |
 | `POST /api/conversations/{id}/messages` | `{iv,ct}` (ct ≤ 16 KiB) | `201 {id,at}` |
-| `POST /api/conversations/{id}/read` | `{upto}` | `204` |
+| `POST /api/conversations/{id}/read` | `{upto}` | `204`. Reading implies delivery. The peer gets a `receipt` event |
+| `POST /api/conversations/{id}/delivered` | `{upto}` | `204`. Sent by a device as soon as it holds the peer's messages up to `upto`; the peer gets a `receipt` event |
 | `POST /api/conversations/{id}/clear` | | `204`. Deletes every message for both people, leaves one `clear` marker |
 | `POST /api/clear-all` | | `204` (clears every conversation of the caller) |
 
@@ -181,6 +212,8 @@ Server to client:
 | `call.accept` / `call.decline` / `call.end` | `conv`, `cid`, `from` |
 | `call.signal` | `conv`, `cid`, `from`, `env` |
 | `presence` | `username`, `online` (peers only) |
+| `receipt` | `conv`, `delivered`, `read`: how far the peer received and read (positions only move forward, never past the newest message) |
+| `device.linked` | `label`: a QR device link of this account was just used (3.1) |
 | `bye` | `reason` (`"session_ended"`): the session was revoked, go to sign-in |
 
 Client to server: `call.invite {conv,cid,video}`, `call.accept {conv,cid}`, `call.decline {conv,cid}`,

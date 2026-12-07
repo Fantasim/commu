@@ -212,11 +212,29 @@ details.more[open] summary { margin-bottom: .5rem; }
 .seg-big.size-1 { font-size: 1.25rem; }
 .seg-big.size-2 { font-size: 1.5rem; }
 
-.rk-line { display: block; }
-.recovery {
-  padding: 1rem; border-radius: .75rem; background: var(--bg); border: 1px solid var(--border-strong);
-  font-size: 1.25rem; letter-spacing: .05em; text-align: center; word-break: break-all; user-select: all;
-}
+/* ---------- password strength ---------- */
+.meter { display: grid; gap: .4rem; margin-top: -.5rem; }
+.meter-bar { height: .5rem; border-radius: 1rem; background: var(--raise); overflow: hidden; }
+.meter-fill { display: block; height: 100%; width: 0; border-radius: 1rem; transition: width .2s, background-color .2s; }
+.meter[data-level="0"] .meter-fill { width: 12%; background: var(--danger); }
+.meter[data-level="1"] .meter-fill { width: 35%; background: var(--danger); }
+.meter[data-level="2"] .meter-fill { width: 70%; background: var(--amber); }
+.meter[data-level="3"] .meter-fill { width: 100%; background: var(--mint); }
+.meter-text { margin: 0; font-size: .9375rem; color: var(--muted-2); }
+.meter[data-level="0"] .meter-text strong, .meter[data-level="1"] .meter-text strong { color: var(--danger); }
+.meter[data-level="2"] .meter-text strong { color: var(--amber); }
+.meter[data-level="3"] .meter-text strong { color: var(--mint); }
+
+/* ---------- add a device (QR code) ---------- */
+.qr-box { display: flex; justify-content: center; }
+.qr { width: min(17rem, 70vw); height: auto; border-radius: .75rem; background: #fff; }
+.plain-steps { margin: 0; padding-left: 1.5rem; display: grid; gap: .35rem; font-size: 1.0625rem; }
+.warn-line { display: flex; gap: .5rem; align-items: flex-start; margin: 0; padding: .6rem .8rem; border-radius: .65rem;
+  background: var(--amber-bg); color: var(--amber); }
+.warn-line svg { flex: none; margin-top: .15rem; }
+.linked { display: flex; flex-direction: column; align-items: center; gap: .75rem; text-align: center; color: var(--mint); }
+.site-pw-row { align-items: center; flex-wrap: wrap; }
+.site-pw { padding: .45rem .75rem; border-radius: .5rem; background: var(--bg); border: 1px solid var(--border); font-size: 1.0625rem; user-select: all; }
 
 /* ---------- tooltip / help ---------- */
 .help { display: inline-flex; vertical-align: middle; margin-left: .35rem; }
@@ -326,7 +344,11 @@ button.chip { min-height: 2.75rem; cursor: pointer; }
 .msg-text { margin: 0; font-size: 1.0625rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-text.bad { font-style: italic; color: var(--muted-2); }
 .msg-time { font-size: .8125rem; color: var(--muted); }
-.msg.out .msg-time { color: #BBD6C9; align-self: flex-end; }
+.msg.out .msg-time { color: #BBD6C9; align-self: flex-end; display: inline-flex; align-items: center; gap: .35rem; }
+.ticks { display: inline-flex; align-items: center; gap: .2rem; }
+.ticks-sent, .ticks-delivered { color: #BBD6C9; }
+.ticks-read { color: var(--mint); font-weight: 600; }
+.tick-word { font-size: .8125rem; }
 .msg.pending { opacity: .75; }
 .msg.failed { outline: .125rem solid var(--danger); }
 .msg-fail { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .9375rem; }
@@ -438,6 +460,20 @@ body.in-call { overflow: hidden; }
 .doc .limits h2, .doc .limits strong { color: var(--amber); }
 .doc .limits li { color: #E9D9B8; }
 .doc a.back { align-self: flex-start; display: inline-flex; align-items: center; min-height: 2.75rem; }
+.doc .toc { display: flex; flex-wrap: wrap; gap: .5rem; }
+.doc .toc a { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1rem; border-radius: 2rem;
+  border: 1px solid var(--border-strong); color: var(--text); text-decoration: none; font-size: 1rem; }
+.doc .toc a:hover { border-color: var(--mint); color: var(--mint); }
+.doc .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); gap: 1rem; }
+.doc .feature { padding: 1.5rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--border); gap: .9rem; scroll-margin-top: 1rem; }
+.doc .feature-head { display: flex; align-items: center; gap: .75rem; color: var(--mint); }
+.doc .feature-head h2 { font-size: 1.375rem; color: var(--text); }
+.doc .tldr { font-size: 1.125rem; font-weight: 600; color: var(--text); }
+.doc .facts { list-style: none; padding: 0; gap: .65rem; }
+.doc .facts li { position: relative; padding-left: 1.4rem; }
+.doc .facts li::before { content: ""; position: absolute; left: 0; top: .6em; width: .5rem; height: .5rem; border-radius: 50%; background: var(--mint); }
+.doc .facts strong { color: var(--text); font-weight: 600; }
+.doc #server, .doc #limits { scroll-margin-top: 1rem; }
 
 /* ---------- narrow screens: list and thread are separate screens ---------- */
 @media (max-width: 47.5rem) {

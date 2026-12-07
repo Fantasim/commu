@@ -18,7 +18,7 @@ dev: build
 test:
 	go vet ./...
 	go test -race -count=1 ./...
-	cd web/public && node --test js/ 2>/dev/null || true
+	cd web/public/js && node --test
 
 clean:
 	rm -f commu commu-linux-amd64

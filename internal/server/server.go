@@ -33,25 +33,19 @@ const (
 
 // Server is the HTTP application.
 type Server struct {
-	cfg      config.Config
-	st       *store.Store
-	hub      *Hub
-	log      *slog.Logger
-	static   fs.FS
-	gateLim  *limiter
-	loginLim *limiter
-	askLim   *limiter
-	joinLim  *limiter
+	cfg    config.Config
+	st     *store.Store
+	hub    *Hub
+	log    *slog.Logger
+	static fs.FS
+	askLim *limiter
 }
 
 // New builds the server. static is the embedded frontend (its root holds index.html).
 func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Server {
 	return &Server{
 		cfg: cfg, st: st, hub: NewHub(), log: log, static: static,
-		gateLim:  newLimiter(5, 15*time.Minute),
-		loginLim: newLimiter(10, 15*time.Minute),
-		askLim:   newLimiter(30, time.Hour),
-		joinLim:  newLimiter(10, 15*time.Minute),
+		askLim: newLimiter(30, time.Hour),
 	}
 }
 
@@ -71,8 +65,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/register", s.gated(s.handleRegister))
 	mux.HandleFunc("POST /api/login", s.gated(s.handleLogin))
 	mux.HandleFunc("POST /api/logout", s.authed(s.handleLogout))
-	mux.HandleFunc("POST /api/recover/start", s.gated(s.handleRecoverStart))
-	mux.HandleFunc("POST /api/recover/finish", s.gated(s.handleRecoverFinish))
+	mux.HandleFunc("GET /api/me", s.authed(s.handleMe))
+	mux.HandleFunc("GET /api/site-password", s.authed(s.handleSitePassword))
+	mux.HandleFunc("POST /api/devices/links", s.authed(s.handleDeviceLinkCreate))
+	mux.HandleFunc("DELETE /api/devices/links/{id}", s.authed(s.handleDeviceLinkDelete))
+	mux.HandleFunc("POST /api/devices/claim", s.handleDeviceClaim) // not gated: the QR code is the way in
 
 	mux.HandleFunc("GET /api/invites", s.authed(s.handleInvites))
 	mux.HandleFunc("POST /api/invites", s.authed(s.handleInviteCreate))
@@ -89,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/conversations/{id}/messages", s.authed(s.handleMessages))
 	mux.HandleFunc("POST /api/conversations/{id}/messages", s.authed(s.handleSend))
 	mux.HandleFunc("POST /api/conversations/{id}/read", s.authed(s.handleRead))
+	mux.HandleFunc("POST /api/conversations/{id}/delivered", s.authed(s.handleDelivered))
 	mux.HandleFunc("POST /api/conversations/{id}/clear", s.authed(s.handleClear))
 	mux.HandleFunc("POST /api/clear-all", s.authed(s.handleClearAll))
 

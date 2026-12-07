@@ -10,13 +10,14 @@ export const MAX_INVITES = 3;
 /** The link a friend opens. The part after # never reaches the server. */
 export const inviteLink = (code) => location.origin + '/#join=' + encodeURIComponent(code);
 
-/** Reads #join=CODE and #add=TOKEN from a location hash (or any text). */
+/** Reads #join=CODE, #add=TOKEN and #device=SECRET (a QR code, PROTOCOL.md 3.1) from a location hash (or any text). */
 export function parseHash(text) {
   const t = String(text || '');
   const join = /[#&]join=([^&\s]+)/.exec(t);
   const add = /[#&]add=([^&\s]+)/.exec(t);
+  const device = /[#&]device=([A-Za-z0-9_-]+)/.exec(t);
   const dec = (v) => { try { return decodeURIComponent(v); } catch (e) { return v; } };
-  return { join: join ? dec(join[1]) : '', add: add ? dec(add[1]) : '' };
+  return { join: join ? dec(join[1]) : '', add: add ? dec(add[1]) : '', device: device ? device[1] : '' };
 }
 
 function lifeWords(expiresAt) {

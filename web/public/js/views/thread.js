@@ -1,7 +1,7 @@
 // The conversation: message list, composer, header with safety number and clear history.
 import * as C from '../crypto.js';
 import { h, icon, avatar, clear, append, fmtTime, dayKey, dayLabel } from '../dom.js';
-import { S, on, rec, messagesOf, loadMessages, sendText, discardFailed, markRead, clearConversation, peerStatus, markVerified } from '../store.js';
+import { S, on, rec, messagesOf, loadMessages, sendText, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf } from '../store.js';
 import { help, menu, confirmDialog, toast } from '../ui.js';
 import { plainError } from '../api.js';
 import { startCall, getCall } from '../calls.js';
@@ -22,13 +22,24 @@ export function createMessageList(convId, { compact = false } = {}) {
     return h('p', { class: 'sys-line' }, who + ' cleared this conversation. The history was erased on both devices.');
   }
 
-  function bubble(m) {
+  const TICK_WORDS = { sent: 'Sent', delivered: 'Delivered', read: 'Read' };
+
+  /** One tick = sent (the server has it), two = delivered to their device, two in color = read. */
+  function ticks(m, withWord) {
+    const state = tickOf(S.convs.get(convId) || {}, m);
+    return h('span', { class: 'ticks ticks-' + state, title: TICK_WORDS[state], 'aria-label': TICK_WORDS[state] },
+      icon(state === 'sent' ? 'check' : 'checks', 16), withWord ? h('span', { class: 'tick-word' }, TICK_WORDS[state]) : null);
+  }
+
+  function bubble(m, lastMine) {
     const mine = m.sender === S.me.username;
     const cls = 'msg ' + (mine ? 'out' : 'in') + (m.failed ? ' failed' : '') + (m.pending ? ' pending' : '');
     const body = m.bad
       ? h('p', { class: 'msg-text bad' }, 'This message could not be opened.')
       : h('p', { class: 'msg-text' }, m.text);
-    const meta = h('span', { class: 'msg-time' }, m.failed ? 'Not sent' : m.pending ? 'Sending...' : fmtTime(m.at));
+    const stored = mine && !m.failed && !m.pending && typeof m.id === 'number';
+    const meta = h('span', { class: 'msg-time' }, m.failed ? 'Not sent' : m.pending ? 'Sending...' : fmtTime(m.at),
+      stored ? ticks(m, m === lastMine) : null);
     const kids = [body, meta];
     if (m.failed) {
       kids.push(h('div', { class: 'msg-fail' },
@@ -53,10 +64,11 @@ export function createMessageList(convId, { compact = false } = {}) {
     if (!list.length && !r.loaded) el.append(h('p', { class: 'empty-note' }, 'Loading messages...'));
     else if (!list.length) el.append(h('p', { class: 'empty-note' }, 'No messages yet. Say hello. Only the two of you can read this.'));
     let day = null;
+    const lastMine = [...list].reverse().find((m) => m.kind === 'msg' && m.sender === S.me.username && typeof m.id === 'number');
     for (const m of list) {
       const k = dayKey(m.at);
       if (k !== day) { day = k; el.append(h('div', { class: 'day' }, h('span', null, dayLabel(m.at)))); }
-      el.append(m.kind === 'clear' ? systemLine(m) : bubble(m));
+      el.append(m.kind === 'clear' ? systemLine(m) : bubble(m, lastMine));
     }
     if (detail && detail.older) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
     else if (stick || (detail && detail.sent)) el.scrollTop = el.scrollHeight;

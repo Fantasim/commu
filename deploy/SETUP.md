@@ -33,6 +33,26 @@ runuser -u commu -- env COMMU_DATA_DIR=/var/lib/commu /opt/commu/commu invite
 
 Change the site password: edit `COMMU_GATE_PASSWORD` in `/etc/commu/commu.env`, then `systemctl restart commu`.
 Everyone's gate cookie stops working at once; their accounts and chats are untouched.
+Forgot it? It is in that file (`grep COMMU_GATE_PASSWORD /etc/commu/commu.env`), and any signed-in member can read it
+in the app under Settings > Site password.
+
+## Brute force and lockouts
+
+Wrong site passwords, invite codes, sign-ins and QR device links are counted per IP (and per username for sign-in)
+in the database, so a restart does not reset them. After 5 failures the key is locked for 1, 2, 4, 8... minutes, up
+to 24 hours for an IP and 1 hour for a username (PROTOCOL.md 6.1.1). Each failure and lock is logged, with the IP:
+
+```bash
+journalctl -u commu | grep -E 'auth failure|locked after'
+```
+
+To lift a lock by hand (for example a member who locked their own name):
+
+```bash
+systemctl stop commu
+sqlite3 /var/lib/commu/commu.db "DELETE FROM auth_failures WHERE key = 'user:<name>';"   # or 'ip:<address>'
+systemctl start commu
+```
 
 ## Restoring a backup
 
@@ -45,5 +65,6 @@ chown commu:commu /var/lib/commu/commu.db && systemctl start commu
 
 ## What the operator can and cannot see
 
-The database holds usernames, who talks to whom, message times and sizes, and ciphertext. Passphrases, private keys
-and recovery keys are never sent here. See `docs/PROTOCOL.md`.
+The database holds usernames, who talks to whom, message times and sizes, when messages were delivered and read, and
+ciphertext. Passwords and private keys are never sent here. There is no account recovery: nobody, including the
+operator, can reset a member's password. See `docs/PROTOCOL.md`.

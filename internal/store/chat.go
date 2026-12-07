@@ -30,7 +30,10 @@ type Conversation struct {
 	CreatedAt int64    `json:"created_at"`
 	Unread    int      `json:"unread"`
 	Last      *Message `json:"last"`
-	PeerID    int64    `json:"-"`
+	// How far the peer's devices have received and read this conversation (message ids), for the ticks.
+	PeerDelivered int64 `json:"peer_delivered"`
+	PeerRead      int64 `json:"peer_read"`
+	PeerID        int64 `json:"-"`
 }
 
 // Conversations lists the user's conversations, newest activity first.
@@ -38,7 +41,9 @@ func (s *Store) Conversations(ctx context.Context, userID int64) ([]Conversation
 	rows, err := s.db.QueryContext(ctx, `
 SELECT c.id, c.created_at, p.id, p.username, p.pub,
   COALESCE((SELECT COUNT(*) FROM messages m WHERE m.conv_id = c.id AND m.kind = 'msg' AND m.sender_id <> ?1
-            AND m.id > COALESCE((SELECT upto FROM reads r WHERE r.conv_id = c.id AND r.user_id = ?1), 0)), 0)
+            AND m.id > COALESCE((SELECT upto FROM reads r WHERE r.conv_id = c.id AND r.user_id = ?1), 0)), 0),
+  COALESCE((SELECT MAX(r.delivered, r.upto) FROM reads r WHERE r.conv_id = c.id AND r.user_id = p.id), 0),
+  COALESCE((SELECT r.upto FROM reads r WHERE r.conv_id = c.id AND r.user_id = p.id), 0)
 FROM conversations c
 JOIN users p ON p.id = CASE WHEN c.user_a = ?1 THEN c.user_b ELSE c.user_a END
 WHERE c.user_a = ?1 OR c.user_b = ?1`, userID)
@@ -48,7 +53,7 @@ WHERE c.user_a = ?1 OR c.user_b = ?1`, userID)
 	var out []Conversation
 	for rows.Next() {
 		var c Conversation
-		if err := rows.Scan(&c.ID, &c.CreatedAt, &c.PeerID, &c.Peer.Username, &c.Peer.Pub, &c.Unread); err != nil {
+		if err := rows.Scan(&c.ID, &c.CreatedAt, &c.PeerID, &c.Peer.Username, &c.Peer.Pub, &c.Unread, &c.PeerDelivered, &c.PeerRead); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan conversation: %w", err)
 		}
@@ -182,14 +187,37 @@ func (s *Store) Messages(ctx context.Context, convID string, before int64, limit
 	return out, rows.Err()
 }
 
-// MarkRead records how far the user has read.
-func (s *Store) MarkRead(ctx context.Context, convID string, userID, upto int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO reads (conv_id, user_id, upto) VALUES (?,?,?)
-		ON CONFLICT(conv_id, user_id) DO UPDATE SET upto = MAX(upto, excluded.upto)`, convID, userID, upto)
-	if err != nil {
-		return fmt.Errorf("mark read: %w", err)
+// Receipt is how far one member has received and read a conversation.
+type Receipt struct {
+	Delivered int64 `json:"delivered"`
+	Read      int64 `json:"read"`
+}
+
+// MarkRead records how far the user has read (reading implies delivery). Positions only move forward.
+func (s *Store) MarkRead(ctx context.Context, convID string, userID, upto int64) (Receipt, error) {
+	return s.markReceipt(ctx, convID, userID, upto, upto)
+}
+
+// MarkDelivered records how far the user's devices have received the conversation.
+func (s *Store) MarkDelivered(ctx context.Context, convID string, userID, upto int64) (Receipt, error) {
+	return s.markReceipt(ctx, convID, userID, upto, 0)
+}
+
+func (s *Store) markReceipt(ctx context.Context, convID string, userID, delivered, read int64) (Receipt, error) {
+	var rc Receipt
+	// Never past the newest message: a client cannot claim to have seen what does not exist yet.
+	var newest int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM messages WHERE conv_id = ?`, convID).Scan(&newest); err != nil {
+		return rc, fmt.Errorf("newest message: %w", err)
 	}
-	return nil
+	delivered, read = min(delivered, newest), min(read, newest)
+	err := s.db.QueryRowContext(ctx, `INSERT INTO reads (conv_id, user_id, upto, delivered) VALUES (?1,?2,?3,MAX(?3,?4))
+		ON CONFLICT(conv_id, user_id) DO UPDATE SET upto = MAX(upto, excluded.upto), delivered = MAX(delivered, excluded.delivered, excluded.upto)
+		RETURNING MAX(delivered, upto), upto`, convID, userID, read, delivered).Scan(&rc.Delivered, &rc.Read)
+	if err != nil {
+		return rc, fmt.Errorf("mark receipt: %w", err)
+	}
+	return rc, nil
 }
 
 // Clear deletes every message of the conversation and leaves one marker. Both members lose the history.

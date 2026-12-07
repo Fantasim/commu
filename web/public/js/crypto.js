@@ -75,7 +75,7 @@ function hkdfWrapKey(ikmKey, info) {
   );
 }
 
-/* ---------- passphrase and recovery key ---------- */
+/* ---------- passphrase (shown as "password" in the UI) ---------- */
 
 export function normalizePassphrase(p) {
   return String(p).normalize('NFKC');
@@ -92,62 +92,23 @@ export async function deriveFromPassphrase(passphrase, salt, iter = PBKDF2_ITER)
   return { kek, auth };
 }
 
-/** Returns { kek: CryptoKey, auth: Uint8Array(32) } for a 20-byte recovery key. */
-export async function deriveFromRecoveryKey(rkBytes) {
-  const k = await hkdfKey(rkBytes);
-  return { kek: await hkdfWrapKey(k, 'commu/v1/rk-kek'), auth: await hkdfBits(k, 'commu/v1/rk-auth') };
+/* ---------- adding a device with a QR code (PROTOCOL.md 3.1) ---------- */
+
+export const DEVICE_SECRET_BYTES = 32;
+
+/** From the QR secret: { id (b64u, 16 bytes), auth (32 bytes), kek (AES-GCM wrap key) }. */
+export async function deriveDeviceLink(secret) {
+  const k = await hkdfKey(secret);
+  return {
+    id: b64u(await hkdfBits(k, 'commu/v1/dl-id', EMPTY, 128)),
+    auth: await hkdfBits(k, 'commu/v1/dl-auth'),
+    kek: await hkdfWrapKey(k, 'commu/v1/dl-kek')
+  };
 }
 
-const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-
-export function base32Encode(bytes) {
-  let bits = 0, value = 0, out = '';
-  for (const b of bytes) {
-    value = (value << 8) | b;
-    bits += 8;
-    while (bits >= 5) {
-      out += B32[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-      value &= (1 << bits) - 1;
-    }
-  }
-  if (bits > 0) out += B32[(value << (5 - bits)) & 31];
-  return out;
-}
-
-export function base32Decode(str) {
-  let bits = 0, value = 0;
-  const out = [];
-  for (const ch of str) {
-    const idx = B32.indexOf(ch);
-    if (idx < 0) throw new Error('bad_recovery_key');
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      out.push((value >>> (bits - 8)) & 255);
-      bits -= 8;
-      value &= (1 << bits) - 1;
-    }
-  }
-  return new Uint8Array(out);
-}
-
-export function generateRecoveryKey() {
-  return randomBytes(20);
-}
-
-/** 20 bytes -> "ABCD-EFGH-..." (8 groups of 4). */
-export function formatRecoveryKey(bytes) {
-  return base32Encode(bytes).match(/.{4}/g).join('-');
-}
-
-/** Forgiving parser: ignores dashes, spaces and case; maps O->0, I/L->1 (Crockford). */
-export function parseRecoveryKey(text) {
-  const clean = String(text).toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-  if (clean.length !== 32) throw new Error('bad_recovery_key');
-  const bytes = base32Decode(clean);
-  if (bytes.length !== 20) throw new Error('bad_recovery_key');
-  return bytes;
+/** The address the QR code holds. The part after # never reaches the server. */
+export function deviceLinkUrl(origin, secret) {
+  return origin + '/#device=' + b64u(secret);
 }
 
 /* ---------- identity key ---------- */
@@ -175,29 +136,19 @@ export async function unwrapIdentity(wrapped, kek, username, extractable = false
     { name: 'ECDH', namedCurve: 'P-256' }, extractable, ['deriveBits']);
 }
 
-/** Public point (raw, 65 bytes) of an extractable private key; used to check a recovered key. */
+/** Public point (raw, 65 bytes) of an extractable private key. */
 export async function rawPubFromPrivate(privateKey) {
   const jwk = await subtle.exportKey('jwk', privateKey);
   return concat(new Uint8Array([4]), unb64u(jwk.x), unb64u(jwk.y));
 }
 
-/**
- * Everything the server needs to create an account (PROTOCOL.md 3 and 6.1) plus the recovery key text,
- * which is shown once and never sent anywhere.
- */
+/** Everything the server needs to create an account (PROTOCOL.md 3 and 6.1). */
 export async function createAccountMaterial(username, passphrase, iter = PBKDF2_ITER) {
   const salt = randomBytes(16);
   const { kek, auth } = await deriveFromPassphrase(passphrase, salt, iter);
   const { privateKey, pub } = await generateIdentity();
-  const rkBytes = generateRecoveryKey();
-  const rk = await deriveFromRecoveryKey(rkBytes);
   const wrap_pass = await wrapIdentity(privateKey, kek, username);
-  const wrap_rk = await wrapIdentity(privateKey, rk.kek, username);
-  return {
-    body: { kdf: { salt: b64u(salt), iter }, auth: b64u(auth), pub: b64u(pub), wrap_pass, rk_auth: b64u(rk.auth), wrap_rk },
-    recoveryText: formatRecoveryKey(rkBytes),
-    kek
-  };
+  return { body: { kdf: { salt: b64u(salt), iter }, auth: b64u(auth), pub: b64u(pub), wrap_pass }, kek };
 }
 
 /* ---------- conversation key and messages ---------- */

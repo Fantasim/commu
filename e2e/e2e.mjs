@@ -10,6 +10,7 @@ const require = createRequire(process.env.PW_MODULES || '/home/louis/dev/loggito
 const { chromium } = require('playwright-core');
 
 const BIN = process.env.COMMU_BIN || './commu';
+const JSQR = process.env.JSQR || (() => { try { return require.resolve('jsqr/dist/jsQR.js'); } catch { return ''; } })();
 const CHROME = process.env.CHROME || process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome';
 const SHOTS = process.env.SHOTS || join(tmpdir(), 'commu-shots');
 mkdirSync(SHOTS, { recursive: true });
@@ -64,21 +65,20 @@ async function door(page) {
 async function signInAs(page, name) {
   await door(page);
   await page.getByLabel('Name', { exact: true }).fill(name);
-  await page.getByLabel('Passphrase', { exact: true }).fill(pass);
+  await page.getByLabel('Password', { exact: true }).fill(pass);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 async function fillCreate(page, name) {
   await page.getByLabel('Your name', { exact: true }).fill(name);
-  await page.getByLabel('Passphrase', { exact: true }).fill(pass);
-  await page.getByLabel('Repeat the passphrase', { exact: true }).fill(pass);
+  await page.getByLabel('Password', { exact: true }).fill(pass);
+  await page.getByLabel('Repeat the password', { exact: true }).fill(pass);
 }
-async function finishRecovery(p, shotName) {
+/** Right after "Create my account": no extra screen (no recovery key), straight into the app. */
+async function finishSignUp(p, shotName) {
   const { page } = p;
-  await page.getByRole('dialog', { name: 'Your recovery key' }).waitFor(T);
-  p.recovery = (await page.locator('.recovery').textContent()).trim();
+  await page.locator('.auth').waitFor({ state: 'detached', timeout: 15000 });
+  if (await page.getByRole('dialog').count()) throw new Error('no dialog may stand between sign-up and the app');
   if (shotName) await shot(page, shotName);
-  await page.getByLabel('I have saved my recovery key somewhere safe.', { exact: true }).check();
-  await page.getByRole('button', { name: 'Continue' }).click();
 }
 /** Operator-made code typed by hand: door, then "I have an invite code". */
 async function signUpManual(p) {
@@ -89,7 +89,7 @@ async function signUpManual(p) {
   await page.getByLabel('Invite code', { exact: true }).fill(invite());
   await fillCreate(page, p.name);
   await page.getByRole('button', { name: 'Create my account' }).click();
-  await finishRecovery(p);
+  await finishSignUp(p);
 }
 /** A member's invite LINK: no site password, lands on account creation, greets the inviter. */
 async function signUpViaLink(p, link, inviter, shots = '') {
@@ -103,7 +103,7 @@ async function signUpViaLink(p, link, inviter, shots = '') {
   if (shots) await shot(page, shots + '-invite-opened.png');
   await fillCreate(page, p.name);
   await page.getByRole('button', { name: 'Create my account' }).click();
-  await finishRecovery(p, shots ? shots + '-recovery.png' : '');
+  await finishSignUp(p, shots ? shots + '-signed-up.png' : '');
 }
 /** Reads the link out of the invite box the app shows. */
 async function readInviteLink(page, scope = page) {
@@ -214,6 +214,9 @@ await step('messages are end-to-end: sent, delivered live, decrypted', async () 
   await b.getByLabel('Write a message to alice', { exact: true }).fill('Sounds great, I will bring salsa');
   await b.getByLabel('Write a message to alice', { exact: true }).press('Enter');
   await a.locator('.msg.in', { hasText: 'bring salsa' }).waitFor(T);
+  // Ticks: both have the thread open, so each side's last message shows "Read", live.
+  await a.locator('.msg.out', { hasText: 'tacos at noon' }).locator('.ticks-read', { hasText: 'Read' }).waitFor(T);
+  await b.locator('.msg.out', { hasText: 'bring salsa' }).locator('.ticks-read', { hasText: 'Read' }).waitFor(T);
   await a.screenshot({ path: SHOTS + '/e2e-02-chat.png' });
 });
 
@@ -319,7 +322,78 @@ print('ok')`]).toString();
   await a.screenshot({ path: SHOTS + '/e2e-06-cleared.png' });
 });
 
-await step('sign out, sign back in on a fresh browser with the passphrase only', async () => {
+await step('a weak password is refused when making an account, with plain words', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 400, height: 800 } });
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(15000);
+  await p.goto(URL);
+  await door(p);
+  await p.getByRole('button', { name: 'I have an invite code' }).click();
+  await p.getByLabel('Invite code', { exact: true }).fill('ABCD-EFGH');
+  await p.getByLabel('Your name', { exact: true }).fill('weakling');
+  await p.getByLabel('Password', { exact: true }).fill('password123');
+  await p.locator('.meter-text strong', { hasText: /^Too weak\.$/ }).waitFor(T);
+  await p.getByLabel('Repeat the password', { exact: true }).fill('password123');
+  await p.getByRole('button', { name: 'Create my account' }).click();
+  await p.locator('.msg-error', { hasText: 'Too weak' }).waitFor(T);
+  await p.getByLabel('Password', { exact: true }).fill('grandma likes blue tea');
+  await p.locator('.meter-text strong', { hasText: /^Strong\.$/ }).waitFor(T);
+  if (await p.locator('.msg-error').isVisible()) throw new Error('the old error must clear while typing');
+  await shot(p, '11-strength.png');
+  await ctx.close();
+});
+
+await step('add a phone with the QR code: password once, scan, the phone has the account and the history', async () => {
+  const a = alice.page;
+  if (!JSQR) throw new Error('needs the jsqr package (set JSQR to jsqr/dist/jsQR.js) to read the code like a camera');
+  await a.getByRole('button', { name: 'Menu' }).first().click();
+  await a.getByRole('menuitem', { name: 'Settings' }).click();
+  await a.getByRole('button', { name: 'Add a phone or tablet' }).click();
+  const dlg = a.getByRole('dialog', { name: 'Add a phone or tablet' });
+  await dlg.getByLabel('Your password', { exact: true }).fill('not my password at all');
+  await dlg.getByRole('button', { name: 'Show the code' }).click();
+  await dlg.locator('.msg-error', { hasText: 'Check the password' }).waitFor(T);
+  await dlg.getByLabel('Your password', { exact: true }).fill(pass);
+  await dlg.getByRole('button', { name: 'Show the code' }).click();
+  await dlg.locator('svg.qr').waitFor(T);
+  await shot(a, '12-qr.png');
+  // Read the QR code the way a phone camera would: from its pixels.
+  // Read the QR code the way a phone camera would: from its pixels (decoded here: the page's CSP blocks injected scripts).
+  const d = await dlg.locator('svg.qr path').getAttribute('d');
+  const n = Number((await dlg.locator('svg.qr').getAttribute('viewBox')).split(' ')[2]);
+  const scale = 6, w = n * scale, px = new Uint8ClampedArray(w * w * 4).fill(255);
+  for (const [, x, y] of d.matchAll(/M(\d+) (\d+)h1v1h-1z/g)) {
+    for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
+      const i = ((y * scale + dy) * w + x * scale + dx) * 4;
+      px[i] = px[i + 1] = px[i + 2] = 0;
+    }
+  }
+  const jsQR = createRequire(JSQR)(JSQR);
+  const decoded = (jsQR.default || jsQR)(px, w, w);
+  const link = decoded && decoded.data;
+  if (!link || !/#device=[A-Za-z0-9_-]{43}$/.test(link)) throw new Error('QR did not decode to a device link: ' + link);
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  const ph = await ctx.newPage();
+  ph.setDefaultTimeout(15000);
+  ph.on('pageerror', (e) => problems.push('phone pageerror: ' + e.message));
+  await ph.goto(link); // a fresh phone: no site password, no session, no typing
+  await ph.locator('.conv', { hasText: 'bobby' }).waitFor(T);
+  if (/#device=/.test(ph.url())) throw new Error('the secret must leave the address bar: ' + ph.url());
+  await dlg.getByText(/is connected/).waitFor(T);
+  await shot(a, '13-qr-connected.png');
+  await shot(ph, '14-phone-linked.png');
+  await dlg.getByRole('button', { name: 'Done' }).click();
+  await ctx.close();
+  // A second device scanning the same code gets a plain "did not work": it works once.
+  const ctx2 = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  const again = await ctx2.newPage();
+  await again.goto(link);
+  await again.getByText('This code did not work').waitFor(T);
+  await shot(again, '15-qr-used.png');
+  await ctx2.close();
+});
+
+await step('sign out, sign back in on a fresh browser with the password only', async () => {
   const fresh = await person('alice2');
   const p = fresh.page;
   await p.goto(URL);

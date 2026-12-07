@@ -78,7 +78,11 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": m.ID, "at": m.At})
 }
 
-func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleRead(w http.ResponseWriter, r *http.Request)      { s.receipt(w, r, true) }
+func (s *Server) handleDelivered(w http.ResponseWriter, r *http.Request) { s.receipt(w, r, false) }
+
+// receipt records how far the caller has received (or read) the conversation and tells the peer, for the ticks.
+func (s *Server) receipt(w http.ResponseWriter, r *http.Request, read bool) {
 	c, ok := s.member(w, r)
 	if !ok {
 		return
@@ -89,10 +93,16 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if err := s.st.MarkRead(r.Context(), c.ID, sessionOf(r).UserID, body.Upto); err != nil {
-		s.internal(w, "mark read", err)
+	mark := s.st.MarkDelivered
+	if read {
+		mark = s.st.MarkRead
+	}
+	rc, err := mark(r.Context(), c.ID, sessionOf(r).UserID, body.Upto)
+	if err != nil {
+		s.internal(w, "mark receipt", err)
 		return
 	}
+	s.hub.Send(c.PeerID, map[string]any{"t": "receipt", "conv": c.ID, "delivered": rc.Delivered, "read": rc.Read})
 	noContent(w)
 }
 

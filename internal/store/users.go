@@ -19,11 +19,8 @@ type User struct {
 	KdfIter   int
 	AuthSalt  []byte
 	AuthHash  []byte
-	RkSalt    []byte
-	RkHash    []byte
 	Pub       string
 	WrapPass  string
-	WrapRk    string
 	InvitedBy sql.NullInt64
 	CreatedAt int64
 
@@ -53,12 +50,12 @@ func CheckProof(salt, hash, proof []byte) bool {
 	return subtle.ConstantTimeCompare(hashProof(salt, proof), hash) == 1
 }
 
-const userCols = `id, username, kdf_salt, kdf_iter, auth_salt, auth_hash, rk_salt, rk_hash, pub, wrap_pass, wrap_rk, invited_by, created_at`
+const userCols = `id, username, kdf_salt, kdf_iter, auth_salt, auth_hash, pub, wrap_pass, invited_by, created_at`
 
 func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 	var u User
-	err := r.Scan(&u.ID, &u.Username, &u.KdfSalt, &u.KdfIter, &u.AuthSalt, &u.AuthHash, &u.RkSalt, &u.RkHash,
-		&u.Pub, &u.WrapPass, &u.WrapRk, &u.InvitedBy, &u.CreatedAt)
+	err := r.Scan(&u.ID, &u.Username, &u.KdfSalt, &u.KdfIter, &u.AuthSalt, &u.AuthHash,
+		&u.Pub, &u.WrapPass, &u.InvitedBy, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -95,9 +92,9 @@ func (s *Store) CreateUser(ctx context.Context, u *User, inviteCode string) erro
 		}
 		u.InvitedBy = createdBy
 		u.CreatedAt = nowMs()
-		res, err := tx.ExecContext(ctx, `INSERT INTO users (username, kdf_salt, kdf_iter, auth_salt, auth_hash, rk_salt, rk_hash, pub, wrap_pass, wrap_rk, invited_by, created_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-			u.Username, u.KdfSalt, u.KdfIter, u.AuthSalt, u.AuthHash, u.RkSalt, u.RkHash, u.Pub, u.WrapPass, u.WrapRk, u.InvitedBy, u.CreatedAt)
+		res, err := tx.ExecContext(ctx, `INSERT INTO users (username, kdf_salt, kdf_iter, auth_salt, auth_hash, pub, wrap_pass, invited_by, created_at)
+			VALUES (?,?,?,?,?,?,?,?,?)`,
+			u.Username, u.KdfSalt, u.KdfIter, u.AuthSalt, u.AuthHash, u.Pub, u.WrapPass, u.InvitedBy, u.CreatedAt)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return ErrNameTaken
@@ -114,20 +111,6 @@ func (s *Store) CreateUser(ctx context.Context, u *User, inviteCode string) erro
 				return fmt.Errorf("request to inviter: %w", err)
 			}
 			u.ConnectReqID = id
-		}
-		return nil
-	})
-}
-
-// UpdateAfterRecovery replaces the passphrase material and ends every session.
-func (s *Store) UpdateAfterRecovery(ctx context.Context, id int64, kdfSalt string, kdfIter int, authSalt, authHash []byte, wrapPass string) error {
-	return withTx(ctx, s.db, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET kdf_salt=?, kdf_iter=?, auth_salt=?, auth_hash=?, wrap_pass=? WHERE id=?`,
-			kdfSalt, kdfIter, authSalt, authHash, wrapPass, id); err != nil {
-			return fmt.Errorf("update user: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
-			return fmt.Errorf("end sessions: %w", err)
 		}
 		return nil
 	})
@@ -225,12 +208,13 @@ func (s *Store) PurgeExpired(ctx context.Context) error {
 		`DELETE FROM sessions WHERE expires_at < ?`,
 		`DELETE FROM invites WHERE used_at IS NULL AND expires_at < ?`,
 		`DELETE FROM links WHERE expires_at < ?`,
+		`DELETE FROM device_links WHERE expires_at < ?`,
 	} {
 		if _, err := s.db.ExecContext(ctx, q, now); err != nil {
 			return fmt.Errorf("purge: %w", err)
 		}
 	}
-	return nil
+	return purgeFailures(ctx, s.db)
 }
 
 // InviteInfo says whether the code is open (unused, not expired) and who made it ("" = the operator).

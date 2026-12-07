@@ -72,9 +72,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGate(w http.ResponseWriter, r *http.Request) {
-	ip := "gate:" + clientIP(r)
-	if s.gateLim.Blocked(ip) {
-		apiError(w, http.StatusTooManyRequests, "slow_down", "Too many tries. Please wait a few minutes.")
+	if s.locked(w, r, ipLock(r)) {
 		return
 	}
 	var body struct {
@@ -85,11 +83,10 @@ func (s *Server) handleGate(w http.ResponseWriter, r *http.Request) {
 	}
 	a, b := sha256.Sum256([]byte(body.Password)), sha256.Sum256([]byte(s.cfg.GatePassword))
 	if subtle.ConstantTimeCompare(a[:], b[:]) != 1 {
-		s.gateLim.Fail(ip)
+		s.failed(r, "site password", ipLock(r))
 		apiError(w, http.StatusUnauthorized, "bad_password", "That password is not right.")
 		return
 	}
-	s.gateLim.Reset(ip)
 	s.setGate(w)
 	noContent(w)
 }
@@ -97,9 +94,7 @@ func (s *Server) handleGate(w http.ResponseWriter, r *http.Request) {
 // handleJoin turns a valid invite code into entry through the door (a short gate cookie), so a friend who follows
 // an invite link never has to know or type the site password. It reveals only who invited them.
 func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
-	key := "join:" + clientIP(r)
-	if s.joinLim.Blocked(key) {
-		apiError(w, http.StatusTooManyRequests, "slow_down", "Too many tries. Please wait a few minutes.")
+	if s.locked(w, r, ipLock(r)) {
 		return
 	}
 	var body struct {
@@ -110,7 +105,7 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	inviter, err := s.st.InviteInfo(r.Context(), body.Code)
 	if errors.Is(err, store.ErrBadInvite) {
-		s.joinLim.Fail(key)
+		s.failed(r, "invite", ipLock(r))
 		apiError(w, http.StatusBadRequest, "bad_invite", "That invite is not valid any more. Ask your friend for a new one.")
 		return
 	}
@@ -153,9 +148,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
-	ip := "reg:" + clientIP(r)
-	if s.loginLim.Blocked(ip) {
-		apiError(w, http.StatusTooManyRequests, "slow_down", "Too many tries. Please wait a few minutes.")
+	if s.locked(w, r, ipLock(r)) {
 		return
 	}
 	var body struct {
@@ -165,34 +158,30 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Auth     string  `json:"auth"`
 		Pub      string  `json:"pub"`
 		WrapPass string  `json:"wrap_pass"`
-		RkAuth   string  `json:"rk_auth"`
-		WrapRk   string  `json:"wrap_rk"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
 	body.Username = strings.ToLower(strings.TrimSpace(body.Username))
 	auth, okA := decodeLen(body.Auth, 32)
-	rkAuth, okR := decodeLen(body.RkAuth, 32)
 	pub, okP := decodeLen(body.Pub, 65)
 	_, okS := decodeLen(body.Kdf.Salt, 16)
-	if !usernameRe.MatchString(body.Username) || !okA || !okR || !okP || pub[0] != 4 || !okS ||
+	if !usernameRe.MatchString(body.Username) || !okA || !okP || pub[0] != 4 || !okS ||
 		body.Kdf.Iter < 300_000 || body.Kdf.Iter > 5_000_000 ||
-		!validB64(body.WrapPass, 4096) || !validB64(body.WrapRk, 4096) {
+		!validB64(body.WrapPass, 4096) {
 		apiError(w, http.StatusBadRequest, "bad_request", "Some details are not valid.")
 		return
 	}
 	aSalt, aHash := store.NewProof(auth)
-	rSalt, rHash := store.NewProof(rkAuth)
 	u := &store.User{
 		Username: body.Username, KdfSalt: body.Kdf.Salt, KdfIter: body.Kdf.Iter,
-		AuthSalt: aSalt, AuthHash: aHash, RkSalt: rSalt, RkHash: rHash,
-		Pub: body.Pub, WrapPass: body.WrapPass, WrapRk: body.WrapRk,
+		AuthSalt: aSalt, AuthHash: aHash,
+		Pub: body.Pub, WrapPass: body.WrapPass,
 	}
 	switch err := s.st.CreateUser(r.Context(), u, body.Invite); {
 	case err == nil:
 	case errors.Is(err, store.ErrBadInvite):
-		s.loginLim.Fail(ip)
+		s.failed(r, "invite", ipLock(r))
 		apiError(w, http.StatusBadRequest, "bad_invite", "That invite code is not valid or has expired.")
 		return
 	case errors.Is(err, store.ErrNameTaken):
@@ -228,15 +217,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(body.Username))
-	ipKey, userKey := "login-ip:"+clientIP(r), "login-user:"+name
-	if s.loginLim.Blocked(ipKey) || s.loginLim.Blocked(userKey) {
-		apiError(w, http.StatusTooManyRequests, "slow_down", "Too many tries. Please wait a few minutes.")
+	keys := []lockKey{ipLock(r), userLock(name)}
+	if s.locked(w, r, keys...) {
 		return
 	}
 	auth, ok := decodeLen(body.Auth, 32)
 	fail := func() {
-		s.loginLim.Fail(ipKey)
-		s.loginLim.Fail(userKey)
+		s.failed(r, "sign-in", keys...)
 		apiError(w, http.StatusUnauthorized, "bad_login", "Name or passphrase is not right.")
 	}
 	if !ok || !usernameRe.MatchString(name) {
@@ -257,11 +244,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	s.loginLim.Reset(userKey)
+	s.succeeded(r, userLock(name))
 	if !s.startSession(w, r, u.ID) {
 		return
 	}
 	writeJSON(w, http.StatusOK, me(u))
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	u, err := s.st.UserByID(r.Context(), sessionOf(r).UserID)
+	if err != nil {
+		s.internal(w, "me", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, me(u))
+}
+
+// handleSitePassword lets a signed-in member read the access password again (it only opens the door, never an account).
+func (s *Server) handleSitePassword(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"password": s.cfg.GatePassword})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -270,91 +271,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	s.hub.KickSession(sess.ID, "session_ended")
 	http.SetCookie(w, s.cookie(sessionCookie, "", -1))
 	noContent(w)
-}
-
-// recoveryUser checks the recovery proof with the same rate limits as login.
-func (s *Server) recoveryUser(w http.ResponseWriter, r *http.Request, name, rkAuthB64 string) (*store.User, bool) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	ipKey, userKey := "login-ip:"+clientIP(r), "login-user:"+name
-	if s.loginLim.Blocked(ipKey) || s.loginLim.Blocked(userKey) {
-		apiError(w, http.StatusTooManyRequests, "slow_down", "Too many tries. Please wait a few minutes.")
-		return nil, false
-	}
-	fail := func() (*store.User, bool) {
-		s.loginLim.Fail(ipKey)
-		s.loginLim.Fail(userKey)
-		apiError(w, http.StatusUnauthorized, "bad_login", "Name or recovery key is not right.")
-		return nil, false
-	}
-	rk, ok := decodeLen(rkAuthB64, 32)
-	if !ok || !usernameRe.MatchString(name) {
-		return fail()
-	}
-	u, err := s.st.UserByName(r.Context(), name)
-	if errors.Is(err, store.ErrNotFound) {
-		store.CheckProof(make([]byte, 16), make([]byte, 32), rk)
-		return fail()
-	}
-	if err != nil {
-		s.internal(w, "recovery lookup", err)
-		return nil, false
-	}
-	if !store.CheckProof(u.RkSalt, u.RkHash, rk) {
-		return fail()
-	}
-	return u, true
-}
-
-func (s *Server) handleRecoverStart(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Username string `json:"username"`
-		RkAuth   string `json:"rk_auth"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	u, ok := s.recoveryUser(w, r, body.Username, body.RkAuth)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Pub    string `json:"pub"`
-		WrapRk string `json:"wrap_rk"`
-	}{u.Pub, u.WrapRk})
-}
-
-func (s *Server) handleRecoverFinish(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Username string  `json:"username"`
-		RkAuth   string  `json:"rk_auth"`
-		Kdf      kdfJSON `json:"kdf"`
-		Auth     string  `json:"auth"`
-		WrapPass string  `json:"wrap_pass"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	u, ok := s.recoveryUser(w, r, body.Username, body.RkAuth)
-	if !ok {
-		return
-	}
-	auth, okA := decodeLen(body.Auth, 32)
-	_, okS := decodeLen(body.Kdf.Salt, 16)
-	if !okA || !okS || body.Kdf.Iter < 300_000 || body.Kdf.Iter > 5_000_000 || !validB64(body.WrapPass, 4096) {
-		apiError(w, http.StatusBadRequest, "bad_request", "Some details are not valid.")
-		return
-	}
-	aSalt, aHash := store.NewProof(auth)
-	if err := s.st.UpdateAfterRecovery(r.Context(), u.ID, body.Kdf.Salt, body.Kdf.Iter, aSalt, aHash, body.WrapPass); err != nil {
-		s.internal(w, "recover finish", err)
-		return
-	}
-	s.hub.KickUser(u.ID, "session_ended")
-	u.KdfSalt, u.KdfIter, u.WrapPass = body.Kdf.Salt, body.Kdf.Iter, body.WrapPass
-	if !s.startSession(w, r, u.ID) {
-		return
-	}
-	writeJSON(w, http.StatusOK, me(u))
 }
 
 // uaLabel turns a User-Agent into a short human label like "Firefox on Linux".

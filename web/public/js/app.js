@@ -4,7 +4,7 @@ import { loadIdentity, clearIdentity } from './keystore.js';
 import { S, resetState, loadAll, startLive, stopLive, on } from './store.js';
 import { h, clear } from './dom.js';
 import { toast } from './ui.js';
-import { showGate, showAuth, showUnlock, showBadInvite } from './views/auth.js';
+import { showGate, showAuth, showUnlock, showBadInvite, claimDevice, showDeviceLinking, showBadDeviceLink } from './views/auth.js';
 import { mountShell } from './views/chat.js';
 import { mountCallUi } from './views/call.js';
 import { redeemAndTell } from './views/newconv.js';
@@ -61,12 +61,28 @@ const recall = (k) => { try { return sessionStorage.getItem(k) || ''; } catch (e
 const forget = (k) => { try { sessionStorage.removeItem(k); } catch (e) { /* nothing */ } };
 const stripHash = () => { if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
 
-/** Reads the address bar once. Returns the invite code if the link was an invite. */
+/** Reads the address bar once. Returns the invite code and the QR device secret, if any. */
 function readHash() {
-  const { join, add } = parseHash(location.hash);
+  const { join, add, device } = parseHash(location.hash);
+  if (device) stripHash(); // the secret leaves the address bar (and the history entry) at once
   if (add) { pendingAdd = add; keep(ADD_KEY, add); stripHash(); }
   else if (!pendingAdd) pendingAdd = recall(ADD_KEY);
-  return join;
+  return { join, device };
+}
+
+/** A QR code from another device of the account (PROTOCOL.md 3.1): sign this device in, no typing. */
+async function openDevice(secret) {
+  showDeviceLinking(root);
+  let ctx;
+  try {
+    ctx = await claimDevice(secret);
+  } catch (e) {
+    showBadDeviceLink(root, plainError(e), () => boot());
+    return;
+  }
+  forget(INVITE_KEY);
+  await start(ctx);
+  toast('This device is connected. Welcome, ' + ctx.user.username + '.');
 }
 
 /** Opens the "create your account" screen for an invite code. Returns true when it showed a screen. */
@@ -120,9 +136,14 @@ async function start(ctx) {
 }
 
 async function boot() {
-  const join = readHash();
+  const { join, device } = readHash();
   let st;
   try { st = await get('/api/state'); } catch (e) { showOffline(e); return; }
+  if (device) {
+    const id = st.user ? await loadIdentity() : null;
+    if (id && id.username === st.user.username && id.priv) toast('This device is already signed in as ' + st.user.username + '.');
+    else { await openDevice(device); return; }
+  }
   if (!st.user) {
     let remembered = '';
     try { remembered = (JSON.parse(recall(INVITE_KEY) || 'null') || {}).code || ''; } catch (e) { remembered = ''; }
@@ -147,8 +168,8 @@ async function boot() {
 
 // A link pasted into a tab that is already open only changes the part after #, so the page does not reload by itself.
 addEventListener('hashchange', () => {
-  const { join, add } = parseHash(location.hash);
-  if (join || add) restart();
+  const { join, add, device } = parseHash(location.hash);
+  if (join || add || device) restart();
 });
 
 onUnauthorized(() => restart('Your session ended. Please sign in again.'));

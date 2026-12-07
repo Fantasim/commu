@@ -90,7 +90,7 @@ func (e *env) register(name, invite string) *person {
 	_, _ = rand.Read(pub[1:])
 	code, body := e.do(c, "POST", "/api/register", map[string]any{
 		"invite": invite, "username": name, "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
-		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(100), "rk_auth": rnd(32), "wrap_rk": rnd(100),
+		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(100),
 	})
 	if code != 201 {
 		e.t.Fatalf("register %s: %d %s", name, code, body)
@@ -178,7 +178,7 @@ func TestInviteIsSingleUse(t *testing.T) {
 	pub[0] = 4
 	code, _ := e.do(c, "POST", "/api/register", map[string]any{
 		"invite": inv, "username": "bobby", "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
-		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10), "rk_auth": rnd(32), "wrap_rk": rnd(10),
+		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10),
 	})
 	if code != 400 {
 		t.Fatalf("reused invite must be refused, got %d", code)
@@ -300,45 +300,6 @@ func TestDeclinedRequestCannotBeRepeated(t *testing.T) {
 	}
 }
 
-func TestRecoveryResetsPassphraseAndEndsSessions(t *testing.T) {
-	e := newEnv(t)
-	c := e.newClient()
-	e.do(c, "POST", "/api/gate", map[string]string{"password": "door-pass"})
-	pub := make([]byte, 65)
-	pub[0] = 4
-	rk := rnd(32)
-	code, _ := e.do(c, "POST", "/api/register", map[string]any{
-		"invite": e.operatorInvite(), "username": "alice", "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
-		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10), "rk_auth": rk, "wrap_rk": rnd(10),
-	})
-	if code != 201 {
-		t.Fatalf("register: %d", code)
-	}
-	if code, _ := e.do(c, "GET", "/api/stats", nil); code != 200 {
-		t.Fatalf("signed in: %d", code)
-	}
-	other := e.newClient()
-	e.do(other, "POST", "/api/gate", map[string]string{"password": "door-pass"})
-	if code, _ := e.do(other, "POST", "/api/recover/start", map[string]string{"username": "alice", "rk_auth": rnd(32)}); code != 401 {
-		t.Fatalf("wrong recovery key: %d", code)
-	}
-	if code, _ := e.do(other, "POST", "/api/recover/start", map[string]string{"username": "alice", "rk_auth": rk}); code != 200 {
-		t.Fatalf("recover start: %d", code)
-	}
-	newAuth := rnd(32)
-	if code, _ := e.do(other, "POST", "/api/recover/finish", map[string]any{
-		"username": "alice", "rk_auth": rk, "kdf": map[string]any{"salt": rnd(16), "iter": 600000}, "auth": newAuth, "wrap_pass": rnd(10),
-	}); code != 200 {
-		t.Fatalf("recover finish: %d", code)
-	}
-	if code, _ := e.do(c, "GET", "/api/stats", nil); code != 401 {
-		t.Fatalf("old session must be ended, got %d", code)
-	}
-	if code, _ := e.do(other, "GET", "/api/stats", nil); code != 200 {
-		t.Fatalf("new session works: %d", code)
-	}
-}
-
 func TestStaticFallbackAndHeaders(t *testing.T) {
 	e := newEnv(t)
 	resp, err := http.Get(e.ts.URL + "/some/spa/route")
@@ -407,7 +368,7 @@ func TestMemberInviteBecomesPendingRequestToInviter(t *testing.T) {
 	pub[0] = 4
 	code, rb := e.do(c, "POST", "/api/register", map[string]any{
 		"invite": list[0].Code, "username": "maya", "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
-		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10), "rk_auth": rnd(32), "wrap_rk": rnd(10),
+		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10),
 	})
 	if code != 201 || !strings.Contains(string(rb), `"connect":"alice"`) {
 		t.Fatalf("register: %d %s", code, rb)

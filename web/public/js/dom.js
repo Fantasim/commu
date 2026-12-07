@@ -68,7 +68,10 @@ const ICONS = {
   eyeOff: [{ d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z' }, { circle: [12, 12, 3] }, { d: 'M3 3l18 18' }],
   share: [{ circle: [18, 5, 3] }, { circle: [6, 12, 3] }, { circle: [18, 19, 3] }, { d: 'M8.6 10.7l6.8-4M8.6 13.3l6.8 4' }],
   userPlus: [{ circle: [9, 8, 4] }, { d: 'M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6' }],
-  clock: [{ circle: [12, 12, 9] }, { d: 'M12 7v5l3 2' }]
+  clock: [{ circle: [12, 12, 9] }, { d: 'M12 7v5l3 2' }],
+  device: [{ rect: [7, 3, 10, 18, 2] }, { d: 'M11 17.5h2' }],
+  checks: [{ d: 'M2 12.5l4.5 4.5L16 7.5' }, { d: 'M11 16.5l.5.5L21 7.5' }],
+  sound: [{ d: 'M4 9h4l5-4v14l-5-4H4z' }, { d: 'M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11' }]
 };
 
 export function icon(name, size = 20) {

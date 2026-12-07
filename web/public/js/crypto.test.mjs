@@ -60,34 +60,28 @@ test('wrap/unwrap identity round trip, AAD binds the username, key stays non-ext
   await assert.rejects(C.unwrapIdentity(wrapped, other.kek, 'alice', false));
 });
 
-test('recovery key: format, parsing, wrap with the recovery kek', async () => {
-  const rk = C.generateRecoveryKey();
-  assert.equal(rk.length, 20);
-  const text = C.formatRecoveryKey(rk);
-  assert.match(text, /^([0-9A-HJKMNP-TV-Z]{4}-){7}[0-9A-HJKMNP-TV-Z]{4}$/);
-  assert.deepEqual(C.parseRecoveryKey(text), rk);
-  assert.deepEqual(C.parseRecoveryKey(text.toLowerCase().replace(/-/g, ' ')), rk);
-  assert.throws(() => C.parseRecoveryKey('ABCD-EFGH'));
-  assert.throws(() => C.parseRecoveryKey(text.slice(0, -1) + 'U'));
-  // all-zero and all-one edge cases survive the base32 round trip
-  for (const fill of [0, 255]) {
-    const b = new Uint8Array(20).fill(fill);
-    assert.deepEqual(C.parseRecoveryKey(C.formatRecoveryKey(b)), b);
-  }
+test('device link: both devices derive the same id, proof and wrap key from the QR secret', async () => {
+  const secret = C.randomBytes(C.DEVICE_SECRET_BYTES);
+  const url = C.deviceLinkUrl('https://chat.example', secret);
+  assert.match(url, /^https:\/\/chat\.example\/#device=[A-Za-z0-9_-]{43}$/);
+  const a = await C.deriveDeviceLink(secret);
+  const b = await C.deriveDeviceLink(C.unb64u(url.split('#device=')[1]));
+  assert.equal(C.unb64u(a.id).length, 16);
+  assert.equal(a.id, b.id);
+  assert.deepEqual(a.auth, b.auth);
+  assert.notDeepEqual(C.unb64u(a.id), a.auth.subarray(0, 16));
   const { privateKey, pub } = await C.generateIdentity();
-  const r = await C.deriveFromRecoveryKey(rk);
-  assert.equal(r.auth.length, 32);
-  const wrapped = await C.wrapIdentity(privateKey, r.kek, 'bob');
-  const again = await C.deriveFromRecoveryKey(C.parseRecoveryKey(text));
-  assert.deepEqual(again.auth, r.auth);
-  const back = await C.unwrapIdentity(wrapped, again.kek, 'bob', true);
+  const wrapped = await C.wrapIdentity(privateKey, a.kek, 'dora');
+  const back = await C.unwrapIdentity(wrapped, b.kek, 'dora', true);
   assert.deepEqual(await C.rawPubFromPrivate(back), pub);
+  const other = await C.deriveDeviceLink(C.randomBytes(32));
+  await assert.rejects(C.unwrapIdentity(wrapped, other.kek, 'dora', false));
 });
 
 test('createAccountMaterial produces a consistent registration body', async () => {
   const m = await C.createAccountMaterial('carol', 'my very good passphrase', FAST);
   const b = m.body;
-  assert.deepEqual(Object.keys(b).sort(), ['auth', 'kdf', 'pub', 'rk_auth', 'wrap_pass', 'wrap_rk']);
+  assert.deepEqual(Object.keys(b).sort(), ['auth', 'kdf', 'pub', 'wrap_pass']);
   assert.equal(b.kdf.iter, FAST);
   assert.equal(C.unb64u(b.kdf.salt).length, 16);
   assert.equal(C.unb64u(b.auth).length, 32);
@@ -97,11 +91,6 @@ test('createAccountMaterial produces a consistent registration body', async () =
   assert.equal(C.b64u(auth), b.auth);
   const priv = await C.unwrapIdentity(b.wrap_pass, kek, 'carol', true);
   assert.equal(C.b64u(await C.rawPubFromPrivate(priv)), b.pub);
-  // recovery path reaches the same key
-  const rk = await C.deriveFromRecoveryKey(C.parseRecoveryKey(m.recoveryText));
-  assert.equal(C.b64u(rk.auth), b.rk_auth);
-  const priv2 = await C.unwrapIdentity(b.wrap_rk, rk.kek, 'carol', true);
-  assert.equal(C.b64u(await C.rawPubFromPrivate(priv2)), b.pub);
 });
 
 async function twoParties() {

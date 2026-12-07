@@ -3,6 +3,7 @@ import * as C from './crypto.js';
 import { get, post, del, plainError } from './api.js';
 import * as socket from './ws.js';
 import { toast } from './ui.js';
+import { play } from './sounds.js';
 
 export const S = {
   me: null,            // { id, username }
@@ -108,10 +109,53 @@ function updateTitle() {
   document.title = n ? '(' + n + ') Commu' : 'Commu';
 }
 
+/* ---------- delivery and read receipts (the ticks) ---------- */
+
+const isPeerMsg = (m) => m && m.kind === 'msg' && m.sender !== S.me.username && typeof m.id === 'number';
+
+/** Tells the server (and so the peer) that this device now holds the peer's messages up to id. */
+function ackDelivered(conv, id) {
+  if (!(id > (conv._deliveredSent || 0))) return;
+  conv._deliveredSent = id;
+  post('/api/conversations/' + conv.id + '/delivered', { upto: id }).catch(() => { conv._deliveredSent = 0; });
+}
+
+/** 'sent' | 'delivered' | 'read' for one of my own stored messages. */
+export function tickOf(conv, m) {
+  if (m.id <= (conv.peerRead || 0)) return 'read';
+  if (m.id <= (conv.peerDelivered || 0)) return 'delivered';
+  return 'sent';
+}
+
+function newestMine(convId) {
+  const list = rec(convId).list;
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].kind === 'msg' && list[i].sender === S.me.username) return list[i].id;
+  const conv = S.convs.get(convId);
+  return conv && conv.last && conv.last.sender === S.me.username ? conv.last.id : 0;
+}
+
+function onReceipt(ev) {
+  const conv = S.convs.get(ev.conv);
+  if (!conv) return;
+  const before = { d: conv.peerDelivered || 0, r: conv.peerRead || 0 };
+  conv.peerDelivered = Math.max(before.d, Number(ev.delivered) || 0);
+  conv.peerRead = Math.max(before.r, Number(ev.read) || 0);
+  const mine = newestMine(conv.id);
+  if (isViewing(conv.id) && mine) {
+    if (conv.peerRead >= mine && before.r < mine) play('read');
+    else if (conv.peerDelivered >= mine && before.d < mine) play('delivered');
+  }
+  emit('conv:' + conv.id, { type: 'receipt' });
+  emit('convs');
+}
+
 async function adopt(c) {
   const conv = Object.assign(S.convs.get(c.id) || {}, c);
+  conv.peerDelivered = Math.max(conv.peerDelivered || 0, c.peer_delivered || 0);
+  conv.peerRead = Math.max(conv.peerRead || 0, c.peer_read || 0);
   S.convs.set(c.id, conv);
   rememberPeer(conv);
+  if (isPeerMsg(c.last)) ackDelivered(conv, c.last.id);
   if (c.last) {
     const m = await decorate(conv, c.last);
     conv.preview = previewOf(m);
@@ -155,6 +199,8 @@ export async function loadMessages(convId, older = false) {
     const arr = await get('/api/conversations/' + convId + '/messages' + q);
     const dec = await Promise.all(arr.map((m) => decorate(conv, m)));
     for (const m of dec) insert(r, m);
+    const lastPeer = [...dec].reverse().find(isPeerMsg);
+    if (lastPeer) ackDelivered(conv, lastPeer.id);
     if (!older || arr.length) r.more = arr.length >= PAGE;
     r.loaded = true;
     const last = r.list[r.list.length - 1];
@@ -184,6 +230,7 @@ export async function sendText(convId, text, retryOf) {
     const m = { id: res.id, sender: S.me.username, kind: 'msg', iv: env.iv, ct: env.ct, at: res.at, text };
     insert(r, m);
     setLast(conv, m);
+    play('sent');
   } catch (e) {
     tmp.pending = false;
     tmp.failed = true;
@@ -199,17 +246,17 @@ export function discardFailed(convId, tmp) {
   emit('conv:' + convId, { type: 'messages' });
 }
 
+/** The person is looking at the conversation: clear the badge and tell the peer (read receipt) once per new message. */
 export async function markRead(convId) {
   const conv = S.convs.get(convId);
   if (!conv) return;
-  const lastId = [...rec(convId).list].reverse().find((m) => m.kind === 'msg')?.id ?? conv.last?.id;
-  const had = conv.unread || 0;
+  const lastPeer = [...rec(convId).list].reverse().find(isPeerMsg)?.id ?? (isPeerMsg(conv.last) ? conv.last.id : undefined);
   conv.unread = 0;
   updateTitle();
   emit('convs');
-  if (!had || lastId === undefined || conv._readUpto === lastId) return;
-  conv._readUpto = lastId;
-  try { await post('/api/conversations/' + convId + '/read', { upto: lastId }); } catch (e) { conv._readUpto = null; }
+  if (lastPeer === undefined || (conv._readUpto || 0) >= lastPeer) return;
+  conv._readUpto = lastPeer;
+  try { await post('/api/conversations/' + convId + '/read', { upto: lastPeer }); } catch (e) { conv._readUpto = 0; }
 }
 
 export async function clearConversation(convId) {
@@ -286,6 +333,7 @@ export async function cancelRequest(id) {
 export async function acceptRequest(id) {
   const conv = await post('/api/requests/' + id + '/accept');
   await adopt(conv);
+  play('connected');
   await refreshRequests();
   emit('convs');
   return S.convs.get(conv.id);
@@ -313,6 +361,8 @@ async function onMsg(ev) {
   }
   const fresh = r.loaded ? insert(r, m) : !r.list.some((x) => x.id === m.id);
   setLast(conv, m);
+  if (!mine) ackDelivered(conv, m.id);
+  if (!mine && fresh) play('received');
   if (!mine && fresh) {
     if (isViewing(conv.id)) { emit('conv:' + conv.id, { type: 'messages', incoming: true }); markRead(conv.id); return; }
     conv.unread = (conv.unread || 0) + 1;
@@ -329,6 +379,8 @@ async function onClear(ev) {
   const r = rec(conv.id);
   r.list = [m]; r.pending = []; r.more = false; r.loaded = true;
   conv.last = null;
+  conv.peerDelivered = conv.peerRead = 0;
+  conv._deliveredSent = conv._readUpto = 0;
   setLast(conv, m);
   conv.unread = 0;
   updateTitle();
@@ -356,12 +408,14 @@ export function startLive() {
         case 'clear': await onClear(ev); break;
         case 'request':
           await refreshRequests();
+          play('request');
           toast(ev.username + ' would like to chat with you.');
           break;
         case 'request.accepted': {
           if (ev.conversation) await adopt(ev.conversation);
           await refreshRequests();
           emit('convs');
+          play('connected');
           toast((ev.conversation ? ev.conversation.peer.username : 'Your contact') + ' accepted your request.');
           break;
         }
@@ -370,6 +424,8 @@ export function startLive() {
           emit('presence');
           break;
         case 'bye': emit('bye', ev.reason); break;
+        case 'device.linked': emit('device.linked', ev); break;
+        case 'receipt': onReceipt(ev); break;
         default:
           if (typeof ev.t === 'string' && ev.t.startsWith('call.')) emit('call', ev);
       }

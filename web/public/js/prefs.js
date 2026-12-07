@@ -19,3 +19,12 @@ export function setTextSize(v) {
   try { localStorage.setItem('commu.textsize', String(v)); } catch (e) { /* storage blocked */ }
   window.dispatchEvent(new CustomEvent('commu:textsize', { detail: v }));
 }
+
+// Sounds (message sent, received, delivered, read, new conversation). On by default.
+export function getSounds() {
+  try { return localStorage.getItem('commu.sounds') !== 'off'; } catch (e) { return true; }
+}
+
+export function setSounds(on) {
+  try { localStorage.setItem('commu.sounds', on ? 'on' : 'off'); } catch (e) { /* storage blocked */ }
+}
