@@ -13,14 +13,16 @@ const BIN = process.env.COMMU_BIN || './commu';
 const CHROME = process.env.CHROME || process.env.HOME + '/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome';
 const SHOTS = process.env.SHOTS || join(tmpdir(), 'commu-shots');
 mkdirSync(SHOTS, { recursive: true });
-const PORT = 8091, URL = `http://127.0.0.1:${PORT}/`;
+const REMOTE = process.env.E2E_URL; // run against a deployed site instead of a local server
+const GATE = process.env.E2E_GATE || 'door-pass';
+const PORT = 8091, URL = REMOTE || `http://127.0.0.1:${PORT}/`;
 const dataDir = mkdtempSync(join(tmpdir(), 'commu-e2e-'));
 const env = {
   ...process.env, COMMU_ADDR: `127.0.0.1:${PORT}`, COMMU_PUBLIC_HOST: `127.0.0.1:${PORT}`, COMMU_DEV_MODE: 'true',
   COMMU_DATA_DIR: dataDir, COMMU_GATE_PASSWORD: 'door-pass', COMMU_SECRET: 'x'.repeat(40),
 };
 
-const server = spawn(BIN, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+const server = REMOTE ? { stdout: { on() {} }, stderr: { on() {} }, kill() {} } : spawn(BIN, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = '';
 server.stdout.on('data', (d) => (serverLog += d));
 server.stderr.on('data', (d) => (serverLog += d));
@@ -31,7 +33,7 @@ for (let i = 0; i < 50; i++) {
   try { const r = await fetch(URL + 'healthz'); if (r.ok) break; } catch {}
   await new Promise((r) => setTimeout(r, 100));
 }
-const invite = () => /Invite code: (\S+)/.exec(execFileSync(BIN, ['invite'], { env }).toString())[1];
+const invite = () => /Invite code: (\S+)/.exec((REMOTE ? execFileSync('sh', ['-c', process.env.E2E_INVITE_CMD]) : execFileSync(BIN, ['invite'], { env })).toString())[1];
 
 const browser = await chromium.launch({
   executablePath: CHROME, headless: true,
@@ -57,7 +59,7 @@ const pass = 'correct horse battery';
 async function signUp(p) {
   const { page } = p;
   await page.goto(URL);
-  await page.getByLabel('Access password', { exact: true }).fill('door-pass');
+  await page.getByLabel('Access password', { exact: true }).fill(GATE);
   await page.getByRole('button', { name: 'Enter' }).click();
   await page.getByRole('button', { name: 'Create account' }).click();
   await page.getByLabel('Invite code', { exact: true }).fill(invite());
@@ -105,6 +107,7 @@ await step('messages are end-to-end: sent, delivered live, decrypted', async () 
 });
 
 await step('the database holds only ciphertext, no plaintext anywhere', async () => {
+  if (REMOTE) return;
   const out = execFileSync('python3', ['-c', `
 import sqlite3,sys
 c=sqlite3.connect('${dataDir}/commu.db')
@@ -165,6 +168,22 @@ await step('chat inside the call works both ways', async () => {
   await a.screenshot({ path: SHOTS + '/e2e-05-call-chat.png' });
 });
 
+if (REMOTE) await step('TURN relay: the server hands out credentials and allocates a relay candidate', async () => {
+  const cands = await alice.page.evaluate(async () => {
+    const r = await fetch('/api/ice'); const { iceServers } = await r.json();
+    if (!iceServers.length) return ['no-ice-servers'];
+    const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: 'relay' });
+    const found = [];
+    pc.onicecandidate = (e) => { if (e.candidate) found.push(e.candidate.candidate); };
+    pc.createDataChannel('x');
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((res) => { setTimeout(res, 8000); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && res(); });
+    pc.close();
+    return found;
+  });
+  if (!cands.some((c) => / typ relay /.test(c))) throw new Error('no relay candidate: ' + JSON.stringify(cands));
+});
+
 await step('ending the call ends it for both', async () => {
   await alice.page.locator('.call-controls').getByRole('button', { name: 'End call' }).click();
   await alice.page.locator('.call').waitFor({ state: 'detached', timeout: 15000 });
@@ -178,6 +197,7 @@ await step('either person can clear: gone for both, live', async () => {
   await b.getByRole('button', { name: 'Erase for both of us' }).click();
   await a.getByText(/bobby cleared this conversation/i).waitFor(T);
   if (await a.getByText('tacos at noon').count()) throw new Error('alice still sees old message');
+  if (REMOTE) return;
   const out = execFileSync('python3', ['-c', `
 import sqlite3
 c=sqlite3.connect('${dataDir}/commu.db')
@@ -192,7 +212,7 @@ await step('sign out, sign back in on a fresh browser with the passphrase only',
   const fresh = await person('alice2');
   const p = fresh.page;
   await p.goto(URL);
-  await p.getByLabel('Access password', { exact: true }).fill('door-pass');
+  await p.getByLabel('Access password', { exact: true }).fill(GATE);
   await p.getByRole('button', { name: 'Enter' }).click();
   await p.getByLabel('Name', { exact: true }).fill('alice');
   await p.getByLabel('Passphrase', { exact: true }).fill(pass);
@@ -207,7 +227,7 @@ await step('phone layout (360px): list, thread, back', async () => {
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   await p.goto(URL);
-  await p.getByLabel('Access password', { exact: true }).fill('door-pass');
+  await p.getByLabel('Access password', { exact: true }).fill(GATE);
   await p.getByRole('button', { name: 'Enter' }).click();
   await p.getByLabel('Name', { exact: true }).fill('bobby');
   await p.getByLabel('Passphrase', { exact: true }).fill(pass);

@@ -46,10 +46,16 @@ make build-linux
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 echo "==> Backing up the database on the server..."
-remote "if [ -f /var/lib/commu/commu.db ]; then runuser -u commu -- env COMMU_DATA_DIR=/var/lib/commu $REMOTE_BIN/commu backup /var/backups/commu/commu-$STAMP.db && chmod 600 /var/backups/commu/commu-$STAMP.db; else echo '    (no database yet)'; fi; ls -1t /var/backups/commu | tail -n +15 | sed 's|^|/var/backups/commu/|' | xargs -r rm -f"
+remote "set -e; mkdir -p /var/lib/commu/backups; chown commu:commu /var/lib/commu/backups; chmod 700 /var/lib/commu/backups; \
+if [ -f /var/lib/commu/commu.db ]; then runuser -u commu -- env COMMU_DATA_DIR=/var/lib/commu $REMOTE_BIN/commu backup /var/lib/commu/backups/commu-$STAMP.db; else echo '    (no database yet)'; fi; \
+ls -1t /var/lib/commu/backups | tail -n +15 | sed 's|^|/var/lib/commu/backups/|' | xargs -r rm -f"
 
 echo "==> Uploading the binary..."
 scp -q -C -i "$KEY" -o IdentitiesOnly=yes -o IdentityAgent=none ./commu-linux-amd64 "$TARGET:$REMOTE_BIN/commu.new"
+
+echo "==> Installing the service unit..."
+scp -q -i "$KEY" -o IdentitiesOnly=yes -o IdentityAgent=none ./deploy/commu.service "$TARGET:/etc/systemd/system/commu.service"
+remote "systemctl daemon-reload"
 
 echo "==> Swapping the binary and restarting..."
 remote "cd $REMOTE_BIN && chmod 755 commu.new && { [ -f commu ] && cp -p commu commu.old || true; } && mv commu.new commu && systemctl restart commu"

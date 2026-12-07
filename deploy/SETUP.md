@@ -9,7 +9,7 @@ Runs at **https://private.arysociety.com** on the same server as MySpace (set up
 | Binary | `/opt/commu/commu` (previous version `commu.old`) |
 | Settings | `/etc/commu/commu.env` (mode 640, root:commu). Holds the site password and two secrets. |
 | Database | `/var/lib/commu/commu.db` (SQLite, WAL). Holds ciphertext, public keys, wrapped private keys. |
-| Backups | `/var/backups/commu/commu-<stamp>.db`, one per deploy, the newest 14 are kept |
+| Backups | `/var/lib/commu/backups/commu-<stamp>.db`, one per deploy, the newest 14 are kept (a failed backup stops the deploy) |
 | Service | systemd unit `commu`, user `commu`, hardened (can write only `/var/lib/commu`) |
 | Web | nginx site `private.arysociety.com` -> `127.0.0.1:8090`, certificate by certbot (auto-renewed) |
 | Calls | STUN/TURN inside the app on **UDP 3478** and relay ports **UDP 49160-49260** (no firewall on this box) |
@@ -38,7 +38,7 @@ Everyone's gate cookie stops working at once; their accounts and chats are untou
 
 ```bash
 systemctl stop commu
-cp /var/backups/commu/commu-<stamp>.db /var/lib/commu/commu.db
+cp /var/lib/commu/backups/commu-<stamp>.db /var/lib/commu/commu.db
 rm -f /var/lib/commu/commu.db-wal /var/lib/commu/commu.db-shm
 chown commu:commu /var/lib/commu/commu.db && systemctl start commu
 ```
