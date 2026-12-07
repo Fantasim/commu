@@ -193,6 +193,27 @@ export function createComposer(convId, { compact = false } = {}) {
     form.classList.toggle('empty', !hasText && !files.length);
   }
   expand.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
+  // Tapping Send must not take the focus from the message box: on a phone that would close the keyboard.
+  // So the press keeps the focus where it is, and the send happens when the finger lifts. (Safari drops the click
+  // after a cancelled press, Chrome still sends it: that late click is ignored, so nothing goes out twice.)
+  let pressing = false;
+  let justSent = false;
+  sendBtn.addEventListener('pointerdown', (e) => {
+    if (document.activeElement !== area) return;
+    e.preventDefault();
+    pressing = true;
+  });
+  sendBtn.addEventListener('pointercancel', () => { pressing = false; });
+  sendBtn.addEventListener('pointerleave', () => { pressing = false; });
+  sendBtn.addEventListener('pointerup', (e) => {
+    if (!pressing) return;
+    pressing = false;
+    e.preventDefault();
+    justSent = true;
+    setTimeout(() => { justSent = false; }, 500);
+    form.requestSubmit();
+  });
+  sendBtn.addEventListener('click', (e) => { if (justSent) { e.preventDefault(); justSent = false; } });
   expand.addEventListener('click', () => { keepPlus = true; syncState(); });
   area.addEventListener('focus', syncState);
   area.addEventListener('blur', () => setTimeout(() => { if (!area.value.trim()) keepPlus = false; syncState(); }, 120));
@@ -287,6 +308,7 @@ export function createComposer(convId, { compact = false } = {}) {
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    const typingNow = document.activeElement === area || document.activeElement === sendBtn;
     const text = area.value.trim();
     if (!text && !files.length) return;
     if (tooLong(text)) { toast('This message is too long. Please split it in two.', 'error'); return; }
@@ -300,6 +322,7 @@ export function createComposer(convId, { compact = false } = {}) {
     area.value = '';
     grow();
     keepPlus = false;
+    if (typingNow) area.focus({ preventScroll: true }); // the keyboard stays up for the next message
     syncState();
     sendBtn.classList.remove('sent'); void sendBtn.offsetWidth; sendBtn.classList.add('sent'); // a little "whoosh"
   });
