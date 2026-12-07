@@ -79,9 +79,10 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
       progress.set(m, pl);
       status = pl.el;
     }
+    const sending = m.pending ? h('span', { class: 'ticks ticks-pending', title: 'Sending', 'aria-label': 'Sending' }, icon('clock', 15)) : null;
     const meta = h('span', { class: 'msg-time' }, m.edited_at && !m.pending ? h('span', { class: 'edited', title: 'Edited ' + fmtTime(m.edited_at) }, 'edited') : null,
-      m.failed ? 'Not sent' : m.pending ? status : fmtTime(m.at), stored ? ticks(m, m === lastMine) : null);
-    const kids = [...messageContent(m, convId), meta];
+      m.failed ? 'Not sent' : fmtTime(m.at), stored ? ticks(m, m === lastMine) : sending);
+    const kids = [...messageContent(m, convId), status, meta];
     if (m.failed) {
       kids.push(h('div', { class: 'msg-fail' },
         h('span', null, m.error || 'It could not be sent.'),
@@ -521,9 +522,11 @@ export function createComposer(convId, { compact = false } = {}) {
   let typingSentAt = 0;
   const typingStop = () => { if (typingSentAt) { sendTyping(convId, true); typingSentAt = 0; } };
   area.addEventListener('blur', () => { if (!area.value.trim()) typingStop(); });
+  // Someone typing in this chat has read it: catches any message that arrived without a live event.
+  area.addEventListener('focus', () => { if (S.viewing === convId && !document.hidden) markRead(convId); });
   area.addEventListener('input', () => {
     if (area.value.trim() && !editing) {
-      if (Date.now() - typingSentAt > 3000) { sendTyping(convId); typingSentAt = Date.now(); }
+      if (Date.now() - typingSentAt > 3000) { sendTyping(convId); typingSentAt = Date.now(); if (!document.hidden) markRead(convId); }
     } else typingStop();
     grow();
     syncState();

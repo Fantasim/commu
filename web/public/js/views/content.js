@@ -223,12 +223,25 @@ export function messageContent(m, convId) {
   return out;
 }
 
-/** Progress line of a bubble that is still being prepared or sent. */
+/**
+ * While a message goes out, its bubble only shows a small clock where the ticks will be (see thread.js). Photos,
+ * videos and voice messages also get a thin progress line, with no words: only a long video being made smaller
+ * says "Keep this screen open", because closing it would stop the sending.
+ */
 export function progressLine(m) {
-  const bar = h('span', { class: 'send-bar' }, h('span', { class: 'send-bar-fill' }));
-  const label = h('span', null, m.status || 'Sending...');
-  const el = h('span', { class: 'send-progress', role: 'status' }, label, bar);
-  const set = (mm) => { label.textContent = mm.status || 'Sending...'; bar.firstChild.style.width = Math.round((mm.progress || 0) * 100) + '%'; };
+  if (m.type !== 'media' && m.type !== 'voice') return { el: null, set() {} };
+  const fill = h('span', { class: 'send-bar-fill' });
+  const note = h('span', { class: 'send-note', hidden: true });
+  const el = h('span', { class: 'send-progress', role: 'progressbar', 'aria-label': 'Sending', 'aria-valuemin': '0', 'aria-valuemax': '100' },
+    h('span', { class: 'send-bar' }, fill), note);
+  const set = (mm) => {
+    const pct = Math.round((mm.progress || 0) * 100);
+    fill.style.width = pct + '%';
+    el.setAttribute('aria-valuenow', String(pct));
+    const keep = /keep this screen open/i.test(mm.status || '');
+    note.hidden = !keep;
+    note.textContent = keep ? 'Keep this screen open' : '';
+  };
   set(m);
   return { el, set };
 }

@@ -360,7 +360,9 @@ body:has(> #root > .shell) { overflow: hidden; overscroll-behavior: none; }
 .ticks-sent, .ticks-delivered { color: #BBD6C9; }
 .ticks-read { color: var(--mint); font-weight: 600; }
 .tick-word { font-size: .8125rem; }
-.msg.pending { opacity: .75; }
+.msg.pending { opacity: .85; }
+.ticks-pending { opacity: .8; animation: pending-pulse 1.6s ease-in-out infinite; }
+@keyframes pending-pulse { 50% { opacity: .35; } }
 .msg.failed { outline: .125rem solid var(--danger); }
 .msg-fail { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .9375rem; }
 .day { align-self: center; margin: .5rem 0; font: .8125rem var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
@@ -586,9 +588,10 @@ body.in-call { overflow: hidden; }
 .short-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
 .msg.out .msg-link { color: #C9F7E1; }
 .media-sending { display: inline-flex; gap: .5rem; align-items: center; }
-.send-progress { display: inline-flex; flex-direction: column; gap: .3rem; min-width: 12rem; }
-.send-bar { display: block; height: .35rem; border-radius: 1rem; background: rgba(255, 255, 255, .15); overflow: hidden; }
-.send-bar-fill { display: block; height: 100%; width: 0; background: var(--mint); transition: width .25s; }
+.send-progress { display: flex; flex-direction: column; gap: .3rem; min-width: 10rem; margin-top: .15rem; }
+.send-note { font-size: .8125rem; color: #BBD6C9; }
+.send-bar { display: block; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+.send-bar-fill { display: block; height: 100%; width: 0; background: rgba(233, 240, 235, .75); transition: width .3s ease-out; }
 
 .media-grid { display: grid; gap: .25rem; width: min(24rem, 70vw); }
 .media-grid.n1 { grid-template-columns: 1fr; }
@@ -878,4 +881,15 @@ dialog.viewer-fs::backdrop { background: transparent; animation: none; }
 .composer.recording .rec-send { opacity: 1; transform: none; }
 @media (min-width: 47.5625rem) {
   .composer-mic, .rec-send { width: 3rem; min-width: 3rem; height: 3rem; padding: 0; border-radius: 50%; justify-content: center; }
+}
+
+/* storage figures in Settings */
+.stat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; max-width: 26rem; }
+.stat-list li { display: flex; justify-content: space-between; gap: 1rem; color: var(--muted-2); }
+.stat-list strong { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat-list .stat-total { border-top: 1px solid var(--border); padding-top: .35rem; color: var(--text); font-weight: 600; }
+
+/* phones: a selected box keeps its 1px border, just a little brighter (no thick ring) */
+@media (max-width: 47.5rem), (pointer: coarse) {
+  .input:focus-visible, .input:focus { outline: none; border-color: #8FA79A; }
 }

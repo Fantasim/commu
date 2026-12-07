@@ -631,7 +631,12 @@ async function resync() {
     for (const [id, r] of S.recs) {
       if (!r.loaded || r.loading) continue;
       r.list = []; r.loaded = false; r.more = false;
-      if (S.viewing === id) await loadMessages(id);
+      if (S.viewing === id) {
+        await loadMessages(id);
+        // Messages that came in while the phone was locked land here, not as live events: if the chat is on
+        // screen they are read now (before, the tick stayed on "delivered" until the next message).
+        if (isViewing(id)) await markRead(id);
+      }
     }
   } catch (e) { /* the next reconnect tries again */ }
 }

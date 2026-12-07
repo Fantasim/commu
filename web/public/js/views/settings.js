@@ -161,11 +161,17 @@ export function createSettings({ onLock, onSignOut }) {
   addDevice.addEventListener('click', () => openAddDevice({ onLinked: loadSessions }));
 
   /* history */
-  const stats = h('p', { class: 'muted' }, 'Counting...');
+  const stats = h('div', { class: 'muted' }, 'Counting...');
   async function loadStats() {
     try {
       const s = await get('/api/stats');
-      stats.textContent = s.conversations + (s.conversations === 1 ? ' conversation' : ' conversations') + ', ' + s.messages + (s.messages === 1 ? ' message' : ' messages') + ', ' + fmtBytes(s.bytes) + ' of locked data on the server.';
+      const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+      const files = s.files || 0, fileBytes = s.file_bytes || 0;
+      clear(stats).append(h('ul', { class: 'stat-list' },
+        h('li', null, h('span', null, n(s.conversations, 'conversation', 'conversations'))),
+        h('li', null, h('span', null, n(s.messages, 'message', 'messages')), h('strong', null, fmtBytes(s.bytes))),
+        h('li', null, h('span', null, n(files, 'photo, video or voice message', 'photos, videos and voice messages')), h('strong', null, fmtBytes(fileBytes))),
+        h('li', { class: 'stat-total' }, h('span', null, 'In all, locked'), h('strong', null, fmtBytes(s.bytes + fileBytes)))));
     } catch (e) { stats.textContent = ''; }
   }
   const clearBtn = h('button', { type: 'button', class: 'btn btn-danger-outline' }, icon('trash', 18), 'Clear all conversations');
