@@ -1,98 +1,462 @@
-[
+{
+ "packs": [
   {
-    "id": "hello",
-    "label": "Hello!"
+   "id": "bean",
+   "name": "Bean",
+   "icon": "hello",
+   "stickers": [
+    {
+     "id": "hello",
+     "label": "Hello!"
+    },
+    {
+     "id": "thank-you",
+     "label": "Thank you"
+    },
+    {
+     "id": "love",
+     "label": "Love you"
+    },
+    {
+     "id": "ha-ha",
+     "label": "Ha ha!"
+    },
+    {
+     "id": "ok",
+     "label": "OK!"
+    },
+    {
+     "id": "good-morning",
+     "label": "Good morning"
+    },
+    {
+     "id": "good-night",
+     "label": "Good night"
+    },
+    {
+     "id": "hugs",
+     "label": "Hugs"
+    },
+    {
+     "id": "heart",
+     "label": "Heart"
+    },
+    {
+     "id": "thumbs-up",
+     "label": "Thumbs up, great!"
+    },
+    {
+     "id": "bravo",
+     "label": "Bravo!"
+    },
+    {
+     "id": "congrats",
+     "label": "Congrats!"
+    },
+    {
+     "id": "happy-birthday",
+     "label": "Happy birthday"
+    },
+    {
+     "id": "miss-you",
+     "label": "Miss you"
+    },
+    {
+     "id": "get-well",
+     "label": "Get well soon"
+    },
+    {
+     "id": "coffee",
+     "label": "Coffee?"
+    },
+    {
+     "id": "on-my-way",
+     "label": "On my way"
+    },
+    {
+     "id": "sorry",
+     "label": "Sorry"
+    },
+    {
+     "id": "wow",
+     "label": "Wow!"
+    },
+    {
+     "id": "yes",
+     "label": "Yes!"
+    },
+    {
+     "id": "thinking",
+     "label": "Thinking..."
+    },
+    {
+     "id": "flowers",
+     "label": "Flowers for you"
+    },
+    {
+     "id": "nice-day",
+     "label": "Nice day!"
+    },
+    {
+     "id": "sweet-dreams",
+     "label": "Sweet dreams"
+    }
+   ]
   },
   {
-    "id": "thank-you",
-    "label": "Thank you"
+   "id": "cat",
+   "name": "Mochi",
+   "icon": "cat-hello",
+   "stickers": [
+    {
+     "id": "cat-hello",
+     "label": "Hello!"
+    },
+    {
+     "id": "cat-love",
+     "label": "Love you"
+    },
+    {
+     "id": "cat-thank-you",
+     "label": "Thank you"
+    },
+    {
+     "id": "cat-lol",
+     "label": "LOL, rolling with laughter"
+    },
+    {
+     "id": "cat-hugs",
+     "label": "Hugs"
+    },
+    {
+     "id": "cat-good-morning",
+     "label": "Good morning"
+    },
+    {
+     "id": "cat-good-night",
+     "label": "Good night"
+    },
+    {
+     "id": "cat-kisses",
+     "label": "Kisses"
+    },
+    {
+     "id": "cat-ok",
+     "label": "OK!"
+    },
+    {
+     "id": "cat-wow",
+     "label": "Wow!"
+    },
+    {
+     "id": "cat-sad",
+     "label": "So sad"
+    },
+    {
+     "id": "cat-on-my-way",
+     "label": "On my way"
+    },
+    {
+     "id": "cat-hungry",
+     "label": "Hungry!"
+    },
+    {
+     "id": "cat-party",
+     "label": "Party time!"
+    },
+    {
+     "id": "cat-grumpy",
+     "label": "Grumpy, hmph!"
+    },
+    {
+     "id": "cat-bored",
+     "label": "Bored..."
+    }
+   ]
   },
   {
-    "id": "love",
-    "label": "Love you"
+   "id": "pals",
+   "name": "Animal friends",
+   "icon": "pals-bunny-hello",
+   "stickers": [
+    {
+     "id": "pals-bunny-hello",
+     "label": "Bunny waving hello"
+    },
+    {
+     "id": "pals-bear-big-hug",
+     "label": "Bear giving a big hug"
+    },
+    {
+     "id": "pals-puppy-miss-you",
+     "label": "Puppy saying miss you"
+    },
+    {
+     "id": "pals-owl-good-night",
+     "label": "Owl saying good night"
+    },
+    {
+     "id": "pals-cat-yay",
+     "label": "Cat cheering yay"
+    },
+    {
+     "id": "pals-fox-thank-you",
+     "label": "Fox saying thank you"
+    },
+    {
+     "id": "pals-lion-proud",
+     "label": "Lion saying proud of you"
+    },
+    {
+     "id": "pals-elephant-thinking",
+     "label": "Elephant thinking of you"
+    },
+    {
+     "id": "pals-hedgehog-sorry",
+     "label": "Hedgehog saying sorry"
+    },
+    {
+     "id": "pals-turtle-on-my-way",
+     "label": "Turtle on its way"
+    },
+    {
+     "id": "pals-pig-yummy",
+     "label": "Pig saying yummy"
+    },
+    {
+     "id": "pals-bee-happy",
+     "label": "Bee saying bee happy"
+    },
+    {
+     "id": "pals-panda-lazy-day",
+     "label": "Panda having a lazy day"
+    },
+    {
+     "id": "pals-sloth-slow-down",
+     "label": "Sloth saying slow down"
+    },
+    {
+     "id": "pals-penguin-cold",
+     "label": "Penguin saying brrr, cold"
+    },
+    {
+     "id": "pals-duck-quack",
+     "label": "Duckling saying quack"
+    }
+   ]
   },
   {
-    "id": "ha-ha",
-    "label": "Ha ha!"
+   "id": "party",
+   "name": "Celebrations",
+   "icon": "party-birthday",
+   "stickers": [
+    {
+     "id": "party-birthday",
+     "label": "Happy birthday"
+    },
+    {
+     "id": "party-congrats",
+     "label": "Congratulations"
+    },
+    {
+     "id": "party-christmas",
+     "label": "Merry Christmas"
+    },
+    {
+     "id": "party-new-year",
+     "label": "Happy New Year"
+    },
+    {
+     "id": "party-thinking",
+     "label": "Thinking of you"
+    },
+    {
+     "id": "party-well-done",
+     "label": "Well done!"
+    },
+    {
+     "id": "party-good-luck",
+     "label": "Good luck"
+    },
+    {
+     "id": "party-cheers",
+     "label": "Cheers!"
+    },
+    {
+     "id": "party-anniversary",
+     "label": "Happy anniversary"
+    },
+    {
+     "id": "party-welcome-home",
+     "label": "Welcome home"
+    },
+    {
+     "id": "party-bon-voyage",
+     "label": "Bon voyage, have a good trip"
+    },
+    {
+     "id": "party-mothers-day",
+     "label": "Happy Mother’s Day"
+    },
+    {
+     "id": "party-fathers-day",
+     "label": "Happy Father’s Day"
+    },
+    {
+     "id": "party-easter",
+     "label": "Happy Easter"
+    },
+    {
+     "id": "party-holidays",
+     "label": "Happy holidays"
+    },
+    {
+     "id": "party-boo",
+     "label": "Boo! Happy Halloween"
+    }
+   ]
   },
   {
-    "id": "ok",
-    "label": "OK!"
+   "id": "food",
+   "name": "Food & drinks",
+   "icon": "food-pizza",
+   "stickers": [
+    {
+     "id": "food-dinner",
+     "label": "Dinner’s ready"
+    },
+    {
+     "id": "food-bon-appetit",
+     "label": "Bon appétit"
+    },
+    {
+     "id": "food-coffee-break",
+     "label": "Coffee break"
+    },
+    {
+     "id": "food-tea",
+     "label": "Tea time?"
+    },
+    {
+     "id": "food-lunch",
+     "label": "Lunch? Sandwich"
+    },
+    {
+     "id": "food-cake",
+     "label": "Yum! Slice of cake"
+    },
+    {
+     "id": "food-pizza",
+     "label": "Pizza night?"
+    },
+    {
+     "id": "food-croissant",
+     "label": "Breakfast? Croissant"
+    },
+    {
+     "id": "food-soup",
+     "label": "Hot soup"
+    },
+    {
+     "id": "food-ice-cream",
+     "label": "Ice cream?"
+    },
+    {
+     "id": "food-popcorn",
+     "label": "Movie night, popcorn"
+    },
+    {
+     "id": "food-bbq",
+     "label": "BBQ? Barbecue"
+    },
+    {
+     "id": "food-burger",
+     "label": "Burger?"
+    },
+    {
+     "id": "food-sushi",
+     "label": "Sushi?"
+    },
+    {
+     "id": "food-chocolate",
+     "label": "Chocolate!"
+    },
+    {
+     "id": "food-veggies",
+     "label": "Eat your veggies"
+    }
+   ]
   },
   {
-    "id": "good-morning",
-    "label": "Good morning"
-  },
-  {
-    "id": "good-night",
-    "label": "Good night"
-  },
-  {
-    "id": "hugs",
-    "label": "Hugs"
-  },
-  {
-    "id": "heart",
-    "label": "Heart"
-  },
-  {
-    "id": "thumbs-up",
-    "label": "Thumbs up, great!"
-  },
-  {
-    "id": "bravo",
-    "label": "Bravo!"
-  },
-  {
-    "id": "congrats",
-    "label": "Congrats!"
-  },
-  {
-    "id": "happy-birthday",
-    "label": "Happy birthday"
-  },
-  {
-    "id": "miss-you",
-    "label": "Miss you"
-  },
-  {
-    "id": "get-well",
-    "label": "Get well soon"
-  },
-  {
-    "id": "coffee",
-    "label": "Coffee?"
-  },
-  {
-    "id": "on-my-way",
-    "label": "On my way"
-  },
-  {
-    "id": "sorry",
-    "label": "Sorry"
-  },
-  {
-    "id": "wow",
-    "label": "Wow!"
-  },
-  {
-    "id": "yes",
-    "label": "Yes!"
-  },
-  {
-    "id": "thinking",
-    "label": "Thinking..."
-  },
-  {
-    "id": "flowers",
-    "label": "Flowers for you"
-  },
-  {
-    "id": "nice-day",
-    "label": "Nice day!"
-  },
-  {
-    "id": "sweet-dreams",
-    "label": "Sweet dreams"
+   "id": "words",
+   "name": "Big words",
+   "icon": "words-yes",
+   "stickers": [
+    {
+     "id": "words-yes",
+     "label": "Yes!"
+    },
+    {
+     "id": "words-no",
+     "label": "No"
+    },
+    {
+     "id": "words-thanks",
+     "label": "Thanks!"
+    },
+    {
+     "id": "words-love-it",
+     "label": "Love it!"
+    },
+    {
+     "id": "words-lol",
+     "label": "LOL"
+    },
+    {
+     "id": "words-call-me",
+     "label": "Call me"
+    },
+    {
+     "id": "words-see-you-soon",
+     "label": "See you soon"
+    },
+    {
+     "id": "words-be-right-back",
+     "label": "Be right back"
+    },
+    {
+     "id": "words-busy",
+     "label": "Busy"
+    },
+    {
+     "id": "words-maybe",
+     "label": "Maybe"
+    },
+    {
+     "id": "words-agreed",
+     "label": "Agreed"
+    },
+    {
+     "id": "words-good-job",
+     "label": "Good job!"
+    },
+    {
+     "id": "words-perfect",
+     "label": "Perfect!"
+    },
+    {
+     "id": "words-omg",
+     "label": "OMG!"
+    },
+    {
+     "id": "words-oops",
+     "label": "Oops!"
+    },
+    {
+     "id": "words-hurry-up",
+     "label": "Hurry up!"
+    }
+   ]
   }
-]
+ ]
+}

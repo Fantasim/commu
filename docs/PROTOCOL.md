@@ -181,7 +181,7 @@ and searches the text (messages, captions, code, link titles) itself.
 ### 4.6 GIFs and stickers
 
 Off until the person turns them on in Settings (a per-device preference). **Stickers** ship with the app
-(`/stickers/<id>.svg`, listed in `/stickers/index.json`): a message names one, nothing is uploaded or fetched from
+(`/stickers/<id>.svg`, grouped in collections by `/stickers/index.json`: `{packs:[{id,name,icon,stickers:[{id,label}]}]}`; sticker ids are unique across collections): a message names one, nothing is uploaded or fetched from
 outside. **GIFs** come from GIPHY, through the server, and only when `COMMU_GIPHY_KEY` is set (`/api/state` says
 `gifs:true`):
 

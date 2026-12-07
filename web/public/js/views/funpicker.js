@@ -4,7 +4,7 @@
 import { h, icon, clear } from '../dom.js';
 import { S, sendDraft } from '../store.js';
 import { plainError } from '../api.js';
-import { loadStickers, stickerUrl, recentStickers, rememberSticker, listGifs, gifPreviewUrl } from '../fun.js';
+import { loadPacks, stickerUrl, recentStickers, rememberSticker, listGifs, gifPreviewUrl } from '../fun.js';
 
 export function createFunPanel(convId, { onSent = () => {} } = {}) {
   const gifsOn = !!S.gifsServer;
@@ -19,37 +19,76 @@ export function createFunPanel(convId, { onSent = () => {} } = {}) {
   const closeBtn = h('button', { type: 'button', class: 'icon-btn fun-close', 'aria-label': 'Close GIFs and stickers' }, icon('close', 20));
   const tabs = h('div', { class: 'fun-tabs', role: 'tablist', 'aria-label': 'GIFs and stickers' }, tStick, tGif, h('span', { class: 'grow' }), closeBtn);
 
-  /* ---- stickers ---- */
-  const stickPane = h('div', { class: 'fun-pane', id: 'fun-pane-stickers', role: 'tabpanel', 'aria-labelledby': 'fun-tab-stickers' });
-  function stickerBtn(s) {
-    const b = h('button', { type: 'button', class: 'sticker-pick', 'aria-label': 'Send sticker: ' + s.label, title: s.label },
-      h('img', { src: stickerUrl(s.id), alt: '', loading: 'lazy', draggable: 'false', width: '96', height: '96' }));
+  /* ---- stickers: one row of collection buttons, then each collection as a section ---- */
+  const stickPane = h('div', { class: 'fun-pane stick-pane', id: 'fun-pane-stickers', role: 'tabpanel', 'aria-labelledby': 'fun-tab-stickers' });
+  const packBar = h('div', { class: 'pack-bar', role: 'toolbar', 'aria-label': 'Sticker collections' });
+  const stickScroll = h('div', { class: 'stick-scroll' });
+  stickPane.append(packBar, stickScroll);
+  let all = [];
+  function stickerBtn(st) {
+    const b = h('button', { type: 'button', class: 'sticker-pick', 'aria-label': 'Send sticker: ' + st.label, title: st.label },
+      h('img', { src: stickerUrl(st.id), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false', width: '96', height: '96' }));
     b.addEventListener('click', () => {
       b.classList.remove('sent'); void b.offsetWidth; b.classList.add('sent');
-      rememberSticker(s.id);
-      sendDraft(convId, { kind: 'sticker', id: s.id });
+      rememberSticker(st.id);
+      sendDraft(convId, { kind: 'sticker', id: st.id });
       onSent();
       renderRecent();
     });
     return b;
   }
-  const recentBox = h('div', { class: 'fun-section', hidden: true });
-  const allGrid = h('div', { class: 'sticker-grid' });
-  let all = [];
+  const recentBox = h('section', { class: 'fun-section', 'data-pack': 'recent', hidden: true });
+  const recentBtn = h('button', { type: 'button', class: 'pack-btn pack-recent', 'aria-label': 'Recently used', title: 'Recently used', hidden: true }, icon('clock', 22));
   function renderRecent() {
-    const ids = recentStickers().filter((id) => all.some((s) => s.id === id));
+    const ids = recentStickers().map((id) => all.find((x) => x.id === id)).filter(Boolean);
     clear(recentBox);
-    recentBox.hidden = !ids.length;
+    recentBox.hidden = recentBtn.hidden = !ids.length;
     if (!ids.length) return;
-    recentBox.append(h('h3', { class: 'fun-h' }, 'Recently used'),
-      h('div', { class: 'sticker-grid' }, ids.map((id) => stickerBtn(all.find((s) => s.id === id)))));
+    recentBox.append(h('h3', { class: 'fun-h' }, 'Recently used'), h('div', { class: 'sticker-grid' }, ids.map(stickerBtn)));
   }
-  stickPane.append(recentBox, h('div', { class: 'fun-section' }, h('h3', { class: 'fun-h' }, 'All stickers'), allGrid));
-  loadStickers().then((list) => {
-    all = list;
-    clear(allGrid).append(...list.map(stickerBtn));
-    if (!list.length) allGrid.append(h('p', { class: 'fun-note' }, 'The stickers could not be loaded.'));
+  let pinnedUntil = 0; // after a tap on a collection, its button stays lit while the list glides there
+  function jumpTo(sec) {
+    pinnedUntil = Date.now() + 900;
+    for (const [x, b] of packBtns) b.classList.toggle('on', x === sec);
+    stickScroll.scrollTo({ top: sec.offsetTop - stickScroll.offsetTop - 4, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  recentBtn.addEventListener('click', () => jumpTo(recentBox));
+  const packBtns = new Map(); // section -> its button
+  packBtns.set(recentBox, recentBtn);
+  function markCurrent() { // the button of the section at the top of the list lights up
+    if (Date.now() < pinnedUntil) return;
+    const top = stickScroll.scrollTop + 8;
+    const shown = [...packBtns.keys()].filter((x) => !x.hidden);
+    let cur = null;
+    for (const sec of shown) if (sec.offsetTop - stickScroll.offsetTop <= top) cur = sec;
+    if (!cur) cur = shown[0];
+    // at the very end the last collection may never reach the top: it is the one being looked at
+    if (stickScroll.scrollTop > 0 && stickScroll.scrollTop + stickScroll.clientHeight >= stickScroll.scrollHeight - 4) cur = shown[shown.length - 1];
+    for (const [sec, b] of packBtns) b.classList.toggle('on', sec === cur);
+    const on = cur && packBtns.get(cur);
+    if (on && on.scrollIntoView && (on.offsetLeft < packBar.scrollLeft || on.offsetLeft + on.offsetWidth > packBar.scrollLeft + packBar.clientWidth)) {
+      packBar.scrollTo({ left: on.offsetLeft - 8 });
+    }
+  }
+  let ticking = false;
+  stickScroll.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; markCurrent(); }); } });
+  packBar.append(recentBtn);
+  stickScroll.append(recentBox);
+  loadPacks().then((list) => {
+    all = list.flatMap((p) => p.stickers);
+    for (const p of list) {
+      const sec = h('section', { class: 'fun-section', 'data-pack': p.id, 'aria-label': p.name },
+        h('h3', { class: 'fun-h' }, p.name), h('div', { class: 'sticker-grid' }, p.stickers.map(stickerBtn)));
+      const b = h('button', { type: 'button', class: 'pack-btn', 'aria-label': p.name, title: p.name },
+        h('img', { src: stickerUrl(p.icon), alt: '', draggable: 'false', width: '40', height: '40' }));
+      b.addEventListener('click', () => jumpTo(sec));
+      packBtns.set(sec, b);
+      packBar.append(b);
+      stickScroll.append(sec);
+    }
+    if (!list.length) stickScroll.append(h('p', { class: 'fun-note' }, 'The stickers could not be loaded.'));
     renderRecent();
+    markCurrent();
   });
 
   /* ---- GIFs ---- */

@@ -960,3 +960,17 @@ dialog.viewer-fs::backdrop { background: transparent; animation: none; }
 .gif-play { position: absolute; inset: 0; margin: auto; width: 3rem; height: 3rem; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff;
   display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .gif-box.gif-gone { min-height: 6rem; }
+
+/* sticker collections: a row of collection buttons, then one section per collection */
+#fun-pane-stickers { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pack-bar { display: flex; gap: .25rem; padding: .35rem .5rem; overflow-x: auto; overscroll-behavior: contain; flex: none; border-bottom: 1px solid var(--border);
+  scrollbar-width: none; }
+.pack-bar::-webkit-scrollbar { display: none; }
+.pack-btn { flex: none; width: 2.9rem; height: 2.9rem; padding: .2rem; border: 0; border-radius: .75rem; background: transparent; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--muted-2); transition: background-color .15s, transform .15s var(--ease-out); }
+.pack-btn img { width: 100%; height: 100%; display: block; }
+.pack-btn:hover { background: var(--raise); }
+.pack-btn.on { background: var(--mint-dim); box-shadow: inset 0 0 0 2px var(--mint); }
+.pack-btn:active { transform: scale(.92); }
+.stick-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .1rem .6rem .75rem; }
+.stick-scroll .fun-section + .fun-section { margin-top: .35rem; }

@@ -7,24 +7,34 @@ import { attachmentUrl } from './attach.js';
 
 /* ---------- the sticker set ---------- */
 
-let index = null;
-let indexP = null;
+let packs = null;
+let packsP = null;
+const ID_RE = /^[a-z0-9-]{1,40}$/;
 
-/** [{ id, label }] in picker order. */
-export function loadStickers() {
-  if (index) return Promise.resolve(index);
-  if (!indexP) {
-    indexP = fetch('/stickers/index.json', { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((list) => {
-        index = (Array.isArray(list) ? list : []).filter((s) => s && /^[a-z0-9-]{1,40}$/.test(s.id))
-          .map((s) => ({ id: s.id, label: String(s.label || 'Sticker').slice(0, 40) }));
-        return index;
+/**
+ * The sticker collections: [{ id, name, icon, stickers: [{ id, label }] }], in picker order. index.json is
+ * { packs: [...] } (an older plain list of stickers is read as one collection).
+ */
+export function loadPacks() {
+  if (packs) return Promise.resolve(packs);
+  if (!packsP) {
+    packsP = fetch('/stickers/index.json', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const raw = Array.isArray(data) ? [{ id: 'bean', name: 'Bean', stickers: data }] : (data && Array.isArray(data.packs) ? data.packs : []);
+        packs = raw.filter((p) => p && ID_RE.test(p.id) && Array.isArray(p.stickers)).map((p) => {
+          const stickers = p.stickers.filter((x) => x && ID_RE.test(x.id)).map((x) => ({ id: x.id, label: String(x.label || 'Sticker').slice(0, 40) }));
+          return { id: p.id, name: String(p.name || p.id).slice(0, 30), icon: ID_RE.test(p.icon || '') ? p.icon : (stickers[0] || {}).id, stickers };
+        }).filter((p) => p.stickers.length);
+        return packs;
       })
-      .catch(() => { indexP = null; return []; });
+      .catch(() => { packsP = null; return []; });
   }
-  return indexP;
+  return packsP;
 }
+
+/** Every sticker, all collections: [{ id, label }]. */
+export const loadStickers = () => loadPacks().then((list) => list.flatMap((p) => p.stickers));
 
 export const stickerUrl = (id) => '/stickers/' + id + '.svg';
 
