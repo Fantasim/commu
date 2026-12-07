@@ -370,6 +370,7 @@ button.chip { min-height: 2.75rem; cursor: pointer; }
 .composer.compact { padding: .6rem; }
 .composer-input { flex: 1; min-width: 0; min-height: 3rem; max-height: 10rem; line-height: 1.4; }
 .composer-send { min-height: 3rem; }
+.composer-expand { display: none; }
 
 /* ---------- settings ---------- */
 .settings { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -524,6 +525,27 @@ body.in-call { overflow: hidden; }
   .thread-actions { gap: 0; }
   .head-act, .btn.head-act { min-width: 44px; width: 44px; min-height: 44px; height: 44px; padding: 0; border: 0; color: var(--muted-2); }
   .head-act > span { display: none; }
+  /* on a phone, little messages appear at the top: the message bar and keyboard stay free */
+  #toasts { top: max(.5rem, env(safe-area-inset-top)); bottom: auto; }
+  #toasts .toast { animation-name: toast-down; }
+  /* list <-> conversation: the conversation slides in, the list slides back in when you go back */
+  .app[data-view="thread"] .pane { animation: slide-from-right .26s var(--ease-out); }
+  .app[data-view="list"] .sidebar { animation: slide-from-left .22s var(--ease-out); }
+  dialog.dlg[open] { animation: sheet-up .26s var(--ease-out); }
+  /* the message bar: a round Send, a plain +, and while typing the + glides away so the box gets the whole width */
+  .composer { gap: .3rem; padding: .45rem .5rem; padding-bottom: max(.45rem, env(safe-area-inset-bottom)); }
+  .composer-plus-wrap { display: inline-flex; flex: none; width: 44px; overflow: hidden; transition: width .22s var(--ease-out), opacity .18s ease-out, margin .22s var(--ease-out); }
+  .btn.composer-plus { border: 0; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted-2); }
+  .btn.composer-plus svg { width: 26px; height: 26px; }
+  .composer.typing .composer-plus-wrap { width: 0; opacity: 0; margin-right: -.3rem; }
+  .composer-expand { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 0; height: 44px; padding: 0; border: 0;
+    background: transparent; color: var(--muted-2); opacity: 0; overflow: hidden; cursor: pointer; transition: width .22s var(--ease-out), opacity .18s ease-out; }
+  .composer.typing .composer-expand { width: 1.6rem; opacity: 1; }
+  .composer-input { min-height: 44px; padding: .6rem .95rem; border-radius: 1.4rem; }
+  .composer-send { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; flex: none;
+    transition: transform .18s var(--ease-out), opacity .18s ease-out, background-color .15s; }
+  .composer-send > span { display: none; }
+  .composer.empty .composer-send { opacity: .5; transform: scale(.88); }
   .head-act svg { width: 22px; height: 22px; }
   .msgs { padding: .75rem; }
   .safety-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -736,3 +758,35 @@ a.card-title:hover { text-decoration: underline; }
 .av.has-pic { background: var(--raise); }
 .av-sm { width: 1.75rem; height: 1.75rem; font-size: .8125rem; }
 .pic-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+
+/* ---------- motion: small, smooth and cheap (only transform and opacity; none when the device asks for less motion) ---------- */
+:root { --ease-out: cubic-bezier(.2, .8, .2, 1); }
+.btn, .icon-btn, .vw-btn, .mp-tab, .media-tile, .mp-tile, .conv, .seg-btn, .code-copy, .tray-x {
+  transition: transform .12s var(--ease-out), background-color .15s, border-color .15s, color .15s, opacity .15s; }
+.btn:active:not(:disabled), .icon-btn:active, .vw-btn:active, .conv:active, .media-tile:active, .mp-tile:active, .seg-btn:active { transform: scale(.96); }
+/* messages: new ones rise into place */
+.msg.arrive { animation: msg-arrive .28s var(--ease-out) both; }
+.msg.out.arrive { transform-origin: 100% 100%; }
+.msg.in.arrive { transform-origin: 0 100%; }
+/* dialogs, full-screen layers, menus, tooltips, toasts */
+dialog.dlg[open] { animation: dlg-in .2s var(--ease-out); }
+dialog.dlg[open]::backdrop, dialog.fs[open]::backdrop { animation: fade-in .2s ease-out; }
+dialog.fs[open] { animation: fade-in .18s ease-out; }
+.menu:not([hidden]) { animation: pop-in .14s var(--ease-out); }
+.tip:not([hidden]) { animation: fade-in .12s ease-out; }
+.toast { animation: toast-in .24s var(--ease-out); }
+/* a conversation or settings page fades in where the last one was (desktop) */
+.pane > * { animation: fade-in .16s ease-out; }
+/* the send arrow flies off */
+.composer-send.sent svg { animation: send-fly .38s var(--ease-out); }
+.jump-new:not([hidden]) { animation: toast-in .22s var(--ease-out); }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes pop-in { from { opacity: 0; transform: scale(.96) translateY(-.25rem); } }
+@keyframes dlg-in { from { opacity: 0; transform: translateY(.6rem) scale(.97); } }
+@keyframes sheet-up { from { transform: translateY(40%); opacity: .4; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(.6rem); } }
+@keyframes toast-down { from { opacity: 0; transform: translateY(-.6rem); } }
+@keyframes msg-arrive { from { opacity: 0; transform: translateY(.7rem) scale(.96); } }
+@keyframes slide-from-right { from { transform: translateX(28%); opacity: .3; } }
+@keyframes slide-from-left { from { transform: translateX(-18%); opacity: .3; } }
+@keyframes send-fly { 45% { transform: translate(9px, -9px) rotate(-12deg); opacity: 0; } 46% { transform: translate(-9px, 9px); opacity: 0; } }

@@ -48,6 +48,8 @@ export function createMessageList(convId, { compact = false } = {}) {
   }
 
   const progress = new Map(); // pending message -> its progress line, updated without redrawing the list
+  const seen = new Set();     // messages already on screen: only new ones glide in
+  let firstDraw = true;
 
   function bubble(m, lastMine) {
     const mine = m.sender === S.me.username;
@@ -69,7 +71,11 @@ export function createMessageList(convId, { compact = false } = {}) {
         h('button', { type: 'button', class: 'btn btn-ghost small', onclick: () => retrySend(convId, m) }, 'Try again'),
         h('button', { type: 'button', class: 'btn btn-ghost small', onclick: () => discardFailed(convId, m) }, 'Remove')));
     }
-    return h('div', { class: cls }, kids);
+    const key = m.id;
+    // mine glide in once, while sending (the stored copy then takes its place quietly); theirs when they arrive
+    const fresh = !firstDraw && !seen.has(key) && !m.failed && !(mine && typeof m.id === 'number');
+    seen.add(key);
+    return h('div', { class: cls + (fresh ? ' arrive' : '') }, kids);
   }
 
   function render(detail) {
@@ -99,6 +105,7 @@ export function createMessageList(convId, { compact = false } = {}) {
     }
     if (detail && detail.incoming && !stick) jump.hidden = false;
     el.append(jump);
+    if (r.loaded) firstDraw = false;
     if (detail && detail.older) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
     else if (stick || (detail && detail.sent)) { el.scrollTop = el.scrollHeight; jump.hidden = true; }
     else el.scrollTop = prevTop;
@@ -157,7 +164,7 @@ export function createComposer(convId, { compact = false } = {}) {
     class: 'input composer-input', rows: '1', maxlength: String(MAX_CHARS), 'aria-label': 'Write a message to ' + conv.peer.username,
     placeholder: 'Write a message...', enterkeyhint: 'send', autocomplete: 'off', spellcheck: 'true'
   });
-  const sendBtn = h('button', { type: 'submit', class: 'btn btn-primary composer-send' }, icon('send', 18), h('span', null, 'Send'));
+  const sendBtn = h('button', { type: 'submit', class: 'btn btn-primary composer-send', 'aria-label': 'Send' }, icon('send', 20), h('span', null, 'Send'));
   const picker = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
   const tray = h('div', { class: 'tray', hidden: true });
   const previewBox = h('div', { class: 'compose-preview', hidden: true });
@@ -173,9 +180,22 @@ export function createComposer(convId, { compact = false } = {}) {
       { label: 'Code', icon: 'code', onSelect: () => openCodeDialog(convId) }
     ]
   });
-  const form = h('form', { class: 'composer' + (compact ? ' compact' : '') },
+  // While typing on a phone, the + glides away so the message box gets the whole width; a small arrow brings it back.
+  const plusWrap = h('span', { class: 'composer-plus-wrap' }, plus);
+  const expand = h('button', { type: 'button', class: 'composer-expand', 'aria-label': 'Show the button to add a photo, video or code', tabindex: '-1' }, icon('chevron', 18));
+  let keepPlus = false;
+  const form = h('form', { class: 'composer empty' + (compact ? ' compact' : '') },
     h('div', { class: 'composer-extras' }, tray, previewBox),
-    plus, area, sendBtn, picker);
+    plusWrap, expand, area, sendBtn, picker);
+  function syncState() {
+    const hasText = !!area.value.trim();
+    form.classList.toggle('typing', !keepPlus && (document.activeElement === area || hasText));
+    form.classList.toggle('empty', !hasText && !files.length);
+  }
+  expand.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
+  expand.addEventListener('click', () => { keepPlus = true; syncState(); });
+  area.addEventListener('focus', syncState);
+  area.addEventListener('blur', () => setTimeout(() => { if (!area.value.trim()) keepPlus = false; syncState(); }, 120));
 
   function grow() {
     area.style.height = 'auto';
@@ -192,6 +212,7 @@ export function createComposer(convId, { compact = false } = {}) {
       rm.addEventListener('click', () => { files.splice(i, 1); renderTray(); });
       tray.append(h('div', { class: 'tray-item' }, thumb, rm));
     });
+    syncState();
     if (files.length) tray.append(h('span', { class: 'tray-note' }, files.length === 1 ? '1 file ready. Add a caption if you like, then Send.' : files.length + ' files ready. Add a caption if you like, then Send.'));
     placeholder();
   }
@@ -257,6 +278,7 @@ export function createComposer(convId, { compact = false } = {}) {
 
   area.addEventListener('input', () => {
     grow();
+    syncState();
     clearTimeout(previewTimer);
     previewTimer = setTimeout(checkLink, 700);
   });
@@ -277,6 +299,9 @@ export function createComposer(convId, { compact = false } = {}) {
     renderPreview();
     area.value = '';
     grow();
+    keepPlus = false;
+    syncState();
+    sendBtn.classList.remove('sent'); void sendBtn.offsetWidth; sendBtn.classList.add('sent'); // a little "whoosh"
   });
   return form;
 }
