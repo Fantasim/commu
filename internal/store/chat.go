@@ -1,0 +1,254 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// Message is the wire shape of a stored message or clear marker.
+type Message struct {
+	ID     int64  `json:"id"`
+	Sender string `json:"sender"`
+	Kind   string `json:"kind"`
+	IV     string `json:"iv"`
+	CT     string `json:"ct"`
+	At     int64  `json:"at"`
+}
+
+// Peer is the other person in a conversation.
+type Peer struct {
+	Username string `json:"username"`
+	Pub      string `json:"pub"`
+}
+
+// Conversation is a conversation as seen by one member.
+type Conversation struct {
+	ID        string   `json:"id"`
+	Peer      Peer     `json:"peer"`
+	CreatedAt int64    `json:"created_at"`
+	Unread    int      `json:"unread"`
+	Last      *Message `json:"last"`
+	PeerID    int64    `json:"-"`
+}
+
+// Conversations lists the user's conversations, newest activity first.
+func (s *Store) Conversations(ctx context.Context, userID int64) ([]Conversation, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT c.id, c.created_at, p.id, p.username, p.pub,
+  COALESCE((SELECT COUNT(*) FROM messages m WHERE m.conv_id = c.id AND m.kind = 'msg' AND m.sender_id <> ?1
+            AND m.id > COALESCE((SELECT upto FROM reads r WHERE r.conv_id = c.id AND r.user_id = ?1), 0)), 0)
+FROM conversations c
+JOIN users p ON p.id = CASE WHEN c.user_a = ?1 THEN c.user_b ELSE c.user_a END
+WHERE c.user_a = ?1 OR c.user_b = ?1`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list conversations: %w", err)
+	}
+	var out []Conversation
+	for rows.Next() {
+		var c Conversation
+		if err := rows.Scan(&c.ID, &c.CreatedAt, &c.PeerID, &c.Peer.Username, &c.Peer.Pub, &c.Unread); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan conversation: %w", err)
+		}
+		out = append(out, c)
+	}
+	rows.Close()
+	if out == nil {
+		out = []Conversation{}
+	}
+	for i := range out {
+		m, err := s.lastMessage(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Last = m
+	}
+	sortByActivity(out)
+	return out, nil
+}
+
+func sortByActivity(c []Conversation) {
+	at := func(x Conversation) int64 {
+		if x.Last != nil {
+			return x.Last.At
+		}
+		return x.CreatedAt
+	}
+	for i := 1; i < len(c); i++ {
+		for j := i; j > 0 && at(c[j]) > at(c[j-1]); j-- {
+			c[j], c[j-1] = c[j-1], c[j]
+		}
+	}
+}
+
+func (s *Store) lastMessage(ctx context.Context, convID string) (*Message, error) {
+	var m Message
+	err := s.db.QueryRowContext(ctx, `SELECT m.id, u.username, m.kind, m.iv, m.ct, m.at FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conv_id = ? ORDER BY m.id DESC LIMIT 1`, convID).
+		Scan(&m.ID, &m.Sender, &m.Kind, &m.IV, &m.CT, &m.At)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("last message: %w", err)
+	}
+	return &m, nil
+}
+
+// ConversationFor returns the conversation if userID is a member, with the peer's id and username.
+func (s *Store) ConversationFor(ctx context.Context, convID string, userID int64) (*Conversation, error) {
+	var c Conversation
+	err := s.db.QueryRowContext(ctx, `
+SELECT c.id, c.created_at, p.id, p.username, p.pub
+FROM conversations c JOIN users p ON p.id = CASE WHEN c.user_a = ?2 THEN c.user_b ELSE c.user_a END
+WHERE c.id = ?1 AND (c.user_a = ?2 OR c.user_b = ?2)`, convID, userID).Scan(&c.ID, &c.CreatedAt, &c.PeerID, &c.Peer.Username, &c.Peer.Pub)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read conversation: %w", err)
+	}
+	return &c, nil
+}
+
+// ConversationByID returns a conversation as seen by userID after accepting (used for the accept response).
+func (s *Store) ConversationByID(ctx context.Context, convID string, userID int64) (*Conversation, error) {
+	c, err := s.ConversationFor(ctx, convID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// PeerIDs lists the user ids who share a conversation with userID.
+func (s *Store) PeerIDs(ctx context.Context, userID int64) (map[int64]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT p.id, p.username FROM conversations c
+JOIN users p ON p.id = CASE WHEN c.user_a = ?1 THEN c.user_b ELSE c.user_a END
+WHERE c.user_a = ?1 OR c.user_b = ?1`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list peers: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var n string
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("scan peer: %w", err)
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
+// AddMessage stores a ciphertext message.
+func (s *Store) AddMessage(ctx context.Context, convID string, senderID int64, senderName, iv, ct string) (*Message, error) {
+	m := &Message{Sender: senderName, Kind: "msg", IV: iv, CT: ct, At: nowMs()}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO messages (conv_id, sender_id, kind, iv, ct, at) VALUES (?,?,?,?,?,?)`, convID, senderID, m.Kind, iv, ct, m.At)
+	if err != nil {
+		return nil, fmt.Errorf("insert message: %w", err)
+	}
+	m.ID, _ = res.LastInsertId()
+	return m, nil
+}
+
+// Messages returns up to limit messages older than before (0 = newest), ascending.
+func (s *Store) Messages(ctx context.Context, convID string, before int64, limit int) ([]Message, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if before <= 0 {
+		before = 1<<62 - 1
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id, u.username, m.kind, m.iv, m.ct, m.at FROM messages m JOIN users u ON u.id = m.sender_id
+		WHERE m.conv_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?`, convID, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list messages: %w", err)
+	}
+	defer rows.Close()
+	out := []Message{}
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.ID, &m.Sender, &m.Kind, &m.IV, &m.CT, &m.At); err != nil {
+			return nil, fmt.Errorf("scan message: %w", err)
+		}
+		out = append(out, m)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
+// MarkRead records how far the user has read.
+func (s *Store) MarkRead(ctx context.Context, convID string, userID, upto int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO reads (conv_id, user_id, upto) VALUES (?,?,?)
+		ON CONFLICT(conv_id, user_id) DO UPDATE SET upto = MAX(upto, excluded.upto)`, convID, userID, upto)
+	if err != nil {
+		return fmt.Errorf("mark read: %w", err)
+	}
+	return nil
+}
+
+// Clear deletes every message of the conversation and leaves one marker. Both members lose the history.
+func (s *Store) Clear(ctx context.Context, convID string, byID int64, byName string) (*Message, error) {
+	var marker *Message
+	err := withTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE conv_id = ?`, convID); err != nil {
+			return fmt.Errorf("delete messages: %w", err)
+		}
+		m := &Message{Sender: byName, Kind: "clear", At: nowMs()}
+		res, err := tx.ExecContext(ctx, `INSERT INTO messages (conv_id, sender_id, kind, iv, ct, at) VALUES (?,?,?,?,?,?)`, convID, byID, m.Kind, "", "", m.At)
+		if err != nil {
+			return fmt.Errorf("insert marker: %w", err)
+		}
+		m.ID, _ = res.LastInsertId()
+		marker = m
+		if _, err := tx.ExecContext(ctx, `DELETE FROM reads WHERE conv_id = ?`, convID); err != nil {
+			return fmt.Errorf("reset reads: %w", err)
+		}
+		return nil
+	})
+	return marker, err
+}
+
+// ConversationIDs lists the ids of all conversations of a user.
+func (s *Store) ConversationIDs(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM conversations WHERE user_a = ?1 OR user_b = ?1`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation ids: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// Stats counts what the server holds for a user.
+type Stats struct {
+	Conversations int   `json:"conversations"`
+	Messages      int   `json:"messages"`
+	Bytes         int64 `json:"bytes"`
+}
+
+// Stats returns ciphertext totals across the user's conversations.
+func (s *Store) Stats(ctx context.Context, userID int64) (Stats, error) {
+	var st Stats
+	err := s.db.QueryRowContext(ctx, `
+SELECT (SELECT COUNT(*) FROM conversations WHERE user_a = ?1 OR user_b = ?1),
+       COUNT(m.id), COALESCE(SUM(LENGTH(m.iv) + LENGTH(m.ct)), 0)
+FROM messages m JOIN conversations c ON c.id = m.conv_id
+WHERE m.kind = 'msg' AND (c.user_a = ?1 OR c.user_b = ?1)`, userID).Scan(&st.Conversations, &st.Messages, &st.Bytes)
+	if err != nil {
+		return st, fmt.Errorf("stats: %w", err)
+	}
+	return st, nil
+}

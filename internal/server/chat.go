@@ -1,0 +1,206 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"commu/internal/store"
+	"github.com/pion/turn/v4"
+)
+
+const maxCiphertext = 16 << 10 // 16 KiB of base64, ~12 KiB of padded plaintext
+
+// member loads the conversation if the caller belongs to it; strangers get a plain 404.
+func (s *Server) member(w http.ResponseWriter, r *http.Request) (*store.Conversation, bool) {
+	c, err := s.st.ConversationFor(r.Context(), r.PathValue("id"), sessionOf(r).UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		apiError(w, http.StatusNotFound, "not_found", "No such conversation.")
+		return nil, false
+	}
+	if err != nil {
+		s.internal(w, "load conversation", err)
+		return nil, false
+	}
+	return c, true
+}
+
+func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request) {
+	list, err := s.st.Conversations(r.Context(), sessionOf(r).UserID)
+	if err != nil {
+		s.internal(w, "list conversations", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.member(w, r)
+	if !ok {
+		return
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	msgs, err := s.st.Messages(r.Context(), c.ID, before, limit)
+	if err != nil {
+		s.internal(w, "list messages", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, msgs)
+}
+
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.member(w, r)
+	if !ok {
+		return
+	}
+	sess := sessionOf(r)
+	var body struct {
+		IV string `json:"iv"`
+		CT string `json:"ct"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if _, ok := decodeLen(body.IV, 12); !ok || !validB64(body.CT, maxCiphertext) {
+		apiError(w, http.StatusBadRequest, "bad_request", "That message could not be sent.")
+		return
+	}
+	m, err := s.st.AddMessage(r.Context(), c.ID, sess.UserID, sess.Username, body.IV, body.CT)
+	if err != nil {
+		s.internal(w, "add message", err)
+		return
+	}
+	ev := map[string]any{"t": "msg", "conv": c.ID, "message": m}
+	s.hub.Send(c.PeerID, ev)
+	s.hub.SendExcept(sess.UserID, 0, ev) // the sender's own sockets too (other tabs and devices); clients dedupe by message id
+	writeJSON(w, http.StatusCreated, map[string]any{"id": m.ID, "at": m.At})
+}
+
+func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.member(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Upto int64 `json:"upto"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if err := s.st.MarkRead(r.Context(), c.ID, sessionOf(r).UserID, body.Upto); err != nil {
+		s.internal(w, "mark read", err)
+		return
+	}
+	noContent(w)
+}
+
+func (s *Server) clearConversation(r *http.Request, c *store.Conversation) error {
+	sess := sessionOf(r)
+	marker, err := s.st.Clear(r.Context(), c.ID, sess.UserID, sess.Username)
+	if err != nil {
+		return err
+	}
+	ev := map[string]any{"t": "clear", "conv": c.ID, "by": sess.Username, "message": marker}
+	s.hub.Send(c.PeerID, ev)
+	s.hub.Send(sess.UserID, ev)
+	return nil
+}
+
+func (s *Server) handleClear(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.member(w, r)
+	if !ok {
+		return
+	}
+	if err := s.clearConversation(r, c); err != nil {
+		s.internal(w, "clear conversation", err)
+		return
+	}
+	noContent(w)
+}
+
+func (s *Server) handleClearAll(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.st.ConversationIDs(r.Context(), sessionOf(r).UserID)
+	if err != nil {
+		s.internal(w, "list conversations", err)
+		return
+	}
+	for _, id := range ids {
+		c, err := s.st.ConversationFor(r.Context(), id, sessionOf(r).UserID)
+		if err != nil {
+			s.internal(w, "load conversation", err)
+			return
+		}
+		if err := s.clearConversation(r, c); err != nil {
+			s.internal(w, "clear conversation", err)
+			return
+		}
+	}
+	noContent(w)
+}
+
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	sess := sessionOf(r)
+	list, err := s.st.ListSessions(r.Context(), sess.UserID, sess.ID)
+	if err != nil {
+		s.internal(w, "list sessions", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
+	sess := sessionOf(r)
+	id, ok := pathID(r)
+	if !ok || id == sess.ID {
+		apiError(w, http.StatusNotFound, "not_found", "No such device.")
+		return
+	}
+	if err := s.st.DeleteSession(r.Context(), sess.UserID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			apiError(w, http.StatusNotFound, "not_found", "No such device.")
+			return
+		}
+		s.internal(w, "delete session", err)
+		return
+	}
+	s.hub.KickSession(id, "session_ended")
+	noContent(w)
+}
+
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	st, err := s.st.Stats(r.Context(), sessionOf(r).UserID)
+	if err != nil {
+		s.internal(w, "stats", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// handleICE hands out STUN/TURN servers with time-limited credentials (TURN REST scheme).
+func (s *Server) handleICE(w http.ResponseWriter, r *http.Request) {
+	const ttl = 6 * time.Hour
+	type ice struct {
+		URLs       []string `json:"urls"`
+		Username   string   `json:"username,omitempty"`
+		Credential string   `json:"credential,omitempty"`
+	}
+	out := struct {
+		ICEServers []ice `json:"iceServers"`
+		TTL        int   `json:"ttl"`
+	}{ICEServers: []ice{}, TTL: int(ttl.Seconds())}
+	if s.cfg.TurnEnable {
+		user, pass, err := turn.GenerateLongTermTURNRESTCredentials(s.cfg.TurnSecret, "u"+strconv.FormatInt(sessionOf(r).UserID, 10), ttl)
+		if err != nil {
+			s.internal(w, "turn credentials", err)
+			return
+		}
+		host := s.cfg.TurnPublicIP + ":" + strconv.Itoa(s.cfg.TurnPort)
+		out.ICEServers = append(out.ICEServers, ice{
+			URLs:     []string{"stun:" + host, "turn:" + host + "?transport=udp"},
+			Username: user, Credential: pass,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}

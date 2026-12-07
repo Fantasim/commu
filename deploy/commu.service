@@ -1,0 +1,33 @@
+[Unit]
+Description=Commu: private end-to-end encrypted chat and calls
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=commu
+Group=commu
+WorkingDirectory=/var/lib/commu
+EnvironmentFile=/etc/commu/commu.env
+ExecStart=/opt/commu/commu serve
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+# Hardening: the service can write only its own data folder
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+ReadWritePaths=/var/lib/commu
+
+[Install]
+WantedBy=multi-user.target

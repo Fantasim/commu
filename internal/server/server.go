@@ -1,0 +1,328 @@
+// Package server holds the HTTP API, the websocket hub and the middleware.
+package server
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"commu/internal/config"
+	"commu/internal/store"
+)
+
+const (
+	gateCookie    = "commu_gate"
+	sessionCookie = "commu_session"
+	gateTTL       = 30 * 24 * time.Hour
+	maxJSONBody   = 64 << 10
+)
+
+// Server is the HTTP application.
+type Server struct {
+	cfg      config.Config
+	st       *store.Store
+	hub      *Hub
+	log      *slog.Logger
+	static   fs.FS
+	gateLim  *limiter
+	loginLim *limiter
+	askLim   *limiter
+}
+
+// New builds the server. static is the embedded frontend (its root holds index.html).
+func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Server {
+	return &Server{
+		cfg: cfg, st: st, hub: NewHub(), log: log, static: static,
+		gateLim:  newLimiter(5, 15*time.Minute),
+		loginLim: newLimiter(10, 15*time.Minute),
+		askLim:   newLimiter(30, time.Hour),
+	}
+}
+
+type ctxKey int
+
+const sessKey ctxKey = 1
+
+// Handler returns the full routing tree.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+
+	mux.HandleFunc("GET /api/state", s.handleState)
+	mux.HandleFunc("POST /api/gate", s.handleGate)
+	mux.HandleFunc("GET /api/kdf", s.gated(s.handleKdf))
+	mux.HandleFunc("POST /api/register", s.gated(s.handleRegister))
+	mux.HandleFunc("POST /api/login", s.gated(s.handleLogin))
+	mux.HandleFunc("POST /api/logout", s.authed(s.handleLogout))
+	mux.HandleFunc("POST /api/recover/start", s.gated(s.handleRecoverStart))
+	mux.HandleFunc("POST /api/recover/finish", s.gated(s.handleRecoverFinish))
+
+	mux.HandleFunc("GET /api/invites", s.authed(s.handleInvites))
+	mux.HandleFunc("POST /api/invites", s.authed(s.handleInviteCreate))
+	mux.HandleFunc("DELETE /api/invites/{code}", s.authed(s.handleInviteDelete))
+	mux.HandleFunc("POST /api/requests", s.authed(s.handleRequestCreate))
+	mux.HandleFunc("GET /api/requests", s.authed(s.handleRequests))
+	mux.HandleFunc("POST /api/requests/{id}/accept", s.authed(s.handleRequestAccept))
+	mux.HandleFunc("POST /api/requests/{id}/decline", s.authed(s.handleRequestDecline))
+	mux.HandleFunc("DELETE /api/requests/{id}", s.authed(s.handleRequestCancel))
+	mux.HandleFunc("POST /api/links", s.authed(s.handleLinkCreate))
+	mux.HandleFunc("POST /api/links/redeem", s.authed(s.handleLinkRedeem))
+
+	mux.HandleFunc("GET /api/conversations", s.authed(s.handleConversations))
+	mux.HandleFunc("GET /api/conversations/{id}/messages", s.authed(s.handleMessages))
+	mux.HandleFunc("POST /api/conversations/{id}/messages", s.authed(s.handleSend))
+	mux.HandleFunc("POST /api/conversations/{id}/read", s.authed(s.handleRead))
+	mux.HandleFunc("POST /api/conversations/{id}/clear", s.authed(s.handleClear))
+	mux.HandleFunc("POST /api/clear-all", s.authed(s.handleClearAll))
+
+	mux.HandleFunc("GET /api/sessions", s.authed(s.handleSessions))
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.authed(s.handleSessionDelete))
+	mux.HandleFunc("GET /api/stats", s.authed(s.handleStats))
+	mux.HandleFunc("GET /api/ice", s.authed(s.handleICE))
+	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
+
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		apiError(w, http.StatusNotFound, "not_found", "Unknown address.")
+	})
+	mux.HandleFunc("/", s.handleStatic)
+
+	return s.recoverer(s.headers(s.csrf(mux)))
+}
+
+// ---- middleware ----
+
+func (s *Server) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				s.log.Error("panic in handler", "path", r.URL.Path, "panic", fmt.Sprint(v))
+				apiError(w, http.StatusInternalServerError, "internal", "Something went wrong on the server.")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) headers(next http.Handler) http.Handler {
+	ws := "wss://" + s.cfg.PublicHost
+	if s.cfg.DevMode {
+		ws = "ws://" + s.cfg.PublicHost
+	}
+	csp := "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
+		"connect-src 'self' " + ws + "; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if !s.cfg.DevMode {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// csrf requires a custom header on every state-changing request (cookies are also SameSite=Strict).
+func (s *Server) csrf(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if r.Header.Get("X-Commu") != "1" {
+				apiError(w, http.StatusForbidden, "csrf", "Missing request header.")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) gated(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.gateOK(r) {
+			apiError(w, http.StatusUnauthorized, "gate", "Enter the access password first.")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
+	return s.gated(func(w http.ResponseWriter, r *http.Request) {
+		sess := s.session(r)
+		if sess == nil {
+			apiError(w, http.StatusUnauthorized, "signed_out", "Please sign in.")
+			return
+		}
+		h(w, r.WithContext(context.WithValue(r.Context(), sessKey, sess)))
+	})
+}
+
+func sessionOf(r *http.Request) *store.Session { return r.Context().Value(sessKey).(*store.Session) }
+
+func (s *Server) session(r *http.Request) *store.Session {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" {
+		return nil
+	}
+	sess, err := s.st.SessionByToken(r.Context(), c.Value)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			s.log.Error("session lookup", "err", err)
+		}
+		return nil
+	}
+	return sess
+}
+
+// ---- gate cookie ----
+
+func (s *Server) gateMAC(exp int64) string {
+	pw := sha256.Sum256([]byte(s.cfg.GatePassword))
+	m := hmac.New(sha256.New, []byte(s.cfg.Secret))
+	m.Write([]byte("gate|" + strconv.FormatInt(exp, 10) + "|"))
+	m.Write(pw[:])
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func (s *Server) gateOK(r *http.Request) bool {
+	c, err := r.Cookie(gateCookie)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(c.Value, ".")
+	if len(parts) != 3 || parts[0] != "v1" {
+		return false
+	}
+	exp, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || exp < time.Now().Unix() {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(parts[2]), []byte(s.gateMAC(exp))) == 1
+}
+
+func (s *Server) setGate(w http.ResponseWriter) {
+	exp := time.Now().Add(gateTTL).Unix()
+	http.SetCookie(w, s.cookie(gateCookie, "v1."+strconv.FormatInt(exp, 10)+"."+s.gateMAC(exp), gateTTL))
+}
+
+func (s *Server) cookie(name, value string, ttl time.Duration) *http.Cookie {
+	return &http.Cookie{
+		Name: name, Value: value, Path: "/", MaxAge: int(ttl.Seconds()),
+		HttpOnly: true, Secure: !s.cfg.DevMode, SameSite: http.SameSiteStrictMode,
+	}
+}
+
+// ---- helpers ----
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	// Only trust X-Real-IP from the local nginx.
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if v := strings.TrimSpace(r.Header.Get("X-Real-IP")); v != "" && net.ParseIP(v) != nil {
+			return v
+		}
+	}
+	return host
+}
+
+type apiErr struct {
+	Error   string `json:"error"`
+	Message string `json:"message"`
+}
+
+func apiError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, apiErr{Error: code, Message: msg})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if v != nil {
+		_ = json.NewEncoder(w).Encode(v)
+	}
+}
+
+func noContent(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) }
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		apiError(w, http.StatusUnsupportedMediaType, "bad_request", "Expected JSON.")
+		return false
+	}
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		apiError(w, http.StatusBadRequest, "bad_request", "Could not read the request.")
+		return false
+	}
+	return true
+}
+
+func (s *Server) internal(w http.ResponseWriter, what string, err error) {
+	s.log.Error(what, "err", err)
+	apiError(w, http.StatusInternalServerError, "internal", "Something went wrong on the server.")
+}
+
+// ---- static frontend ----
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	p := path.Clean("/" + r.URL.Path)
+	name := strings.TrimPrefix(p, "/")
+	if name == "" {
+		name = "index.html"
+	}
+	f, err := s.static.Open(name)
+	if err != nil {
+		// Single page app: unknown paths without an extension get the shell.
+		if path.Ext(name) != "" {
+			http.NotFound(w, r)
+			return
+		}
+		name = "index.html"
+		if f, err = s.static.Open(name); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		name = "index.html"
+		f.Close()
+		if f, err = s.static.Open(name); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		data, _ := io.ReadAll(f)
+		http.ServeContent(w, r, name, time.Time{}, strings.NewReader(string(data)))
+		return
+	}
+	http.ServeContent(w, r, name, time.Time{}, rs)
+}
