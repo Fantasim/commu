@@ -1,7 +1,9 @@
 // The conversation: message list, composer, header with safety number and clear history.
 import * as C from '../crypto.js';
 import { h, icon, avatar, clear, append, fmtTime, dayKey, dayLabel } from '../dom.js';
-import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf, isTyping, sendTyping } from '../store.js';
+import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf, isTyping, sendTyping, canEdit, editMessage } from '../store.js';
+import { canRecord, startRecording, fmt as fmtDur } from '../voice.js';
+import { copyText } from '../dom.js';
 import { help, menu, confirmDialog, toast, openDialog } from '../ui.js';
 import { get, plainError } from '../api.js';
 import { messageContent, progressLine, firstUrl, codeBlock } from './content.js';
@@ -20,7 +22,13 @@ const tooLong = (text) => new TextEncoder().encode(text).length > MAX_BYTES;
 
 /* ---------- message list ---------- */
 
-export function createMessageList(convId, { compact = false } = {}) {
+/** The words a message can be found by (search). */
+function searchText(m) {
+  const p = m.preview || {};
+  return [m.text, p.title, p.desc, p.text, p.author, p.site].filter(Boolean).join('\n').toLowerCase();
+}
+
+export function createMessageList(convId, { compact = false, onEdit = null } = {}) {
   const el = h('div', { class: 'msgs' + (compact ? ' compact' : ''), role: 'log', 'aria-live': 'polite', 'aria-label': 'Messages', tabindex: '0' });
   let stick = true;
   // When the person has scrolled up, a new message does not yank the view: a button says it is there.
@@ -71,8 +79,8 @@ export function createMessageList(convId, { compact = false } = {}) {
       progress.set(m, pl);
       status = pl.el;
     }
-    const meta = h('span', { class: 'msg-time' }, m.failed ? 'Not sent' : m.pending ? status : fmtTime(m.at),
-      stored ? ticks(m, m === lastMine) : null);
+    const meta = h('span', { class: 'msg-time' }, m.edited_at && !m.pending ? h('span', { class: 'edited', title: 'Edited ' + fmtTime(m.edited_at) }, 'edited') : null,
+      m.failed ? 'Not sent' : m.pending ? status : fmtTime(m.at), stored ? ticks(m, m === lastMine) : null);
     const kids = [...messageContent(m, convId), meta];
     if (m.failed) {
       kids.push(h('div', { class: 'msg-fail' },
@@ -84,8 +92,117 @@ export function createMessageList(convId, { compact = false } = {}) {
     // mine glide in once, while sending (the stored copy then takes its place quietly); theirs when they arrive
     const fresh = !firstDraw && !seen.has(key) && !m.failed && !(mine && typeof m.id === 'number');
     seen.add(key);
-    return h('div', { class: cls + (fresh ? ' arrive' : '') }, kids);
+    const hit = search.hits.has(key);
+    const b = h('div', { class: cls + (fresh ? ' arrive' : '') + (hit ? ' hit' : '') + (search.cur === key ? ' hit-now' : '') }, kids);
+    if (typeof key === 'number') { b.dataset.mid = String(key); byEl.set(b, m); }
+    if (hit && search.q) markText(b, search.q);
+    return b;
   }
+
+  /* search (PROTOCOL.md 4.5): done here, on the device */
+  const search = { q: '', hits: new Set(), cur: null };
+  const byEl = new WeakMap();
+  function markText(b, q) {
+    const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => n.parentElement.closest('.msg-time, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const n of nodes) {
+      const low = n.data.toLowerCase();
+      if (low.length !== n.data.length) continue; // rare letters that change length: the bubble is outlined anyway
+      let i = low.indexOf(q);
+      if (i < 0) continue;
+      const frag = document.createDocumentFragment();
+      let at = 0;
+      while (i >= 0) {
+        frag.append(n.data.slice(at, i), h('mark', null, n.data.slice(i, i + q.length)));
+        at = i + q.length;
+        i = low.indexOf(q, at);
+      }
+      frag.append(n.data.slice(at));
+      n.replaceWith(frag);
+    }
+  }
+  function setSearch(q, hits, cur) {
+    search.q = q;
+    search.hits = new Set(hits);
+    search.cur = cur;
+    render({ search: true });
+  }
+
+  /* press and hold a message (right click on a computer): Copy, and Edit for my own recent ones */
+  let actionsOpen = null;
+  function closeActions() { if (actionsOpen) { actionsOpen(); actionsOpen = null; } }
+  function openActions(b, x, y) {
+    const m = byEl.get(b);
+    if (!m || m.kind !== 'msg') return false;
+    const items = [];
+    if (m.text) items.push({ label: 'Copy', icon: 'copy', run: () => copyText(m.text).then(() => toast('Copied.'), () => toast('Could not copy.', 'error')) });
+    if (onEdit && canEdit(m)) items.push({ label: 'Edit', icon: 'pencil', run: () => onEdit(m) });
+    if (!items.length) return false;
+    closeActions();
+    const pop = h('ul', { class: 'menu msg-menu', role: 'menu', 'aria-label': 'Message options', popover: 'manual' },
+      items.map((it) => h('li', { role: 'none' }, h('button', {
+        type: 'button', role: 'menuitem', class: 'menu-item',
+        onclick: () => { closeActions(); it.run(); }
+      }, icon(it.icon, 18), h('span', { class: 'grow' }, it.label)))));
+    document.body.append(pop);
+    // the top layer, so a toast never covers it
+    if (pop.showPopover) { try { pop.showPopover(); } catch (e) { /* plain fixed menu */ } }
+    b.classList.add('picked');
+    // Next to the message, never over its words: below it, or above it when there is no room, on its side.
+    const r = pop.getBoundingClientRect();
+    const br = b.getBoundingClientRect();
+    const area = el.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const below = br.bottom + 6, above = br.top - r.height - 6;
+    let top = below + r.height <= area.bottom ? below : above >= area.top ? above : Math.max(area.top + 6, Math.min(y + 12, area.bottom - r.height - 6));
+    const left = b.classList.contains('out') ? br.right - r.width : br.left;
+    pop.style.top = Math.round(top) + 'px';
+    pop.style.left = Math.round(Math.max(8, Math.min(left, vw - r.width - 8))) + 'px';
+    const outside = (e) => { if (!pop.contains(e.target)) closeActions(); };
+    const esc = (e) => { if (e.key === 'Escape') closeActions(); };
+    setTimeout(() => { document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', esc); }, 0);
+    el.addEventListener('scroll', closeActions, { once: true });
+    actionsOpen = () => {
+      try { if (pop.hidePopover && pop.matches(':popover-open')) pop.hidePopover(); } catch (e) { /* closed */ }
+      pop.remove();
+      b.classList.remove('picked');
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', esc);
+    };
+    const first = pop.querySelector('button');
+    if (first) first.focus({ preventScroll: true });
+    return true;
+  }
+  let holdTimer = 0;
+  let holdAt = null;
+  let lastOpen = 0;
+  const target = (e) => {
+    const b = e.target.closest && e.target.closest('.msg[data-mid]');
+    return b && !e.target.closest('button, a, video, input, textarea') ? b : null;
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const b = target(e);
+    if (!b) return;
+    holdAt = { x: e.clientX, y: e.clientY };
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      if (openActions(b, holdAt.x, holdAt.y)) { lastOpen = Date.now(); if (navigator.vibrate) navigator.vibrate(12); }
+    }, 480);
+  });
+  const cancelHold = () => clearTimeout(holdTimer);
+  el.addEventListener('pointerup', cancelHold);
+  el.addEventListener('pointercancel', cancelHold);
+  el.addEventListener('pointermove', (e) => { if (holdAt && Math.hypot(e.clientX - holdAt.x, e.clientY - holdAt.y) > 10) cancelHold(); });
+  el.addEventListener('contextmenu', (e) => { // Android sends this on a long press too: one menu only
+    const b = target(e);
+    if (!b) return;
+    if (Date.now() - lastOpen < 1000) { e.preventDefault(); return; }
+    if (openActions(b, e.clientX, e.clientY)) e.preventDefault();
+  });
 
   function render(detail) {
     if (detail && detail.type === 'progress') {
@@ -115,7 +232,11 @@ export function createMessageList(convId, { compact = false } = {}) {
     if (detail && detail.incoming && !stick) jump.hidden = false;
     el.append(jump);
     if (r.loaded) firstDraw = false;
-    if (detail && detail.older) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
+    const now = search.cur != null && el.querySelector('.msg[data-mid="' + search.cur + '"]');
+    if (detail && detail.search && now) now.scrollIntoView({ block: 'center' });
+    else if (detail && detail.search && !search.q) { el.scrollTop = el.scrollHeight; jump.hidden = true; }
+    else if (detail && detail.older) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
+    else if (detail && detail.edited) el.scrollTop = prevTop;
     else if (stick || (detail && detail.sent)) { el.scrollTop = el.scrollHeight; jump.hidden = true; }
     else el.scrollTop = prevTop;
   }
@@ -123,13 +244,14 @@ export function createMessageList(convId, { compact = false } = {}) {
   const off = on('conv:' + convId, render);
   render();
   requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
-  return { el, render, destroy: off };
+  return { el, render, setSearch, destroy: () => { off(); closeActions(); } };
 }
 
 /* ---------- composer: text, photos/videos, code, link preview ---------- */
 
 /** The "Send code" dialog: a language, a big monospace box, and a live coloured preview. */
-export function openCodeDialog(convId, initial = '') {
+export function openCodeDialog(convId, initial = '', { editing = null } = {}) {
+  if (editing) initial = editing.text || '';
   const sel = h('select', { class: 'input', id: 'code-lang', 'aria-label': 'Language' },
     LANGS.map((l) => h('option', { value: l.id }, l.label)));
   const area = h('textarea', { class: 'input mono code-input', rows: '12', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off',
@@ -137,7 +259,8 @@ export function openCodeDialog(convId, initial = '') {
   area.value = initial;
   const look = h('div', { class: 'code-look' });
   let picked = false;
-  sel.value = initial ? detectLang(initial) : 'plaintext';
+  sel.value = editing && editing.lang ? editing.lang : initial ? detectLang(initial) : 'plaintext';
+  if (editing) picked = true;
   const redraw = () => { clear(look); if (area.value.trim()) look.append(codeBlock(area.value, sel.value)); };
   area.addEventListener('input', () => { if (!picked) sel.value = detectLang(area.value); redraw(); });
   area.addEventListener('keydown', (e) => { // Tab inserts spaces instead of leaving the box
@@ -150,16 +273,18 @@ export function openCodeDialog(convId, initial = '') {
     h('p', { class: 'hint' }, 'It is shown with colours, exactly as typed, with a Copy button. It is never run.'), look);
   redraw();
   openDialog({
-    title: 'Send code', content, wide: true,
+    title: editing ? 'Edit code' : 'Send code', content, wide: true,
     actions: [
       { label: 'Cancel', kind: 'ghost' },
       {
-        label: 'Send code', kind: 'primary', onClick: (close) => {
+        label: editing ? 'Save' : 'Send code', kind: 'primary', onClick: (close) => {
           const text = area.value.replace(/\s+$/, '');
           if (!text.trim()) { err.textContent = 'There is no code to send yet.'; err.hidden = false; return; }
           if (tooLong(text)) { err.textContent = 'This is too long for one message. Send it in two parts.'; err.hidden = false; return; }
           close();
-          sendDraft(convId, { kind: 'code', lang: sel.value, text });
+          if (editing) {
+            if (text !== editing.text) editMessage(convId, { ...editing, lang: sel.value }, text).catch((e) => toast(plainError(e), 'error'));
+          } else sendDraft(convId, { kind: 'code', lang: sel.value, text });
         }
       }
     ]
@@ -186,21 +311,107 @@ export function createComposer(convId, { compact = false } = {}) {
     iconName: 'plus', ariaLabel: 'Add a photo, video or code', className: 'icon-btn composer-plus',
     items: [
       { label: 'Photo or video', icon: 'image', onSelect: () => picker.click() },
-      { label: 'Code', icon: 'code', onSelect: () => openCodeDialog(convId) }
+      { label: 'Code', icon: 'code', onSelect: () => openCodeDialog(convId) },
+      ...(canRecord() ? [{ label: 'Voice message', icon: 'mic', onSelect: () => startRec() }] : [])
     ]
   });
   // While typing on a phone, the + glides away so the message box gets the whole width; a small arrow brings it back.
   const plusWrap = h('span', { class: 'composer-plus-wrap' }, plus);
   const expand = h('button', { type: 'button', class: 'composer-expand', 'aria-label': 'Show more buttons', tabindex: '-1' }, icon('chevron', 18));
   let keepPlus = false;
-  const form = h('form', { class: 'composer empty' + (compact ? ' compact' : '') },
-    h('div', { class: 'composer-extras' }, tray, previewBox),
-    plusWrap, expand, area, sendBtn, picker);
+
+  // Voice messages: when the box is empty the round button is a microphone.
+  const voiceOk = canRecord();
+  const micBtn = h('button', { type: 'button', class: 'btn btn-primary composer-send composer-mic', 'aria-label': 'Record a voice message', title: 'Record a voice message', hidden: !voiceOk }, icon('mic', 22));
+  const recTime = h('span', { class: 'rec-time' }, '0:00');
+  const recBars = Array.from({ length: 24 }, () => h('i'));
+  const recCancel = h('button', { type: 'button', class: 'btn btn-ghost rec-cancel', 'aria-label': 'Delete this recording' }, icon('trash', 20), h('span', null, 'Delete'));
+  const recSend = h('button', { type: 'button', class: 'btn btn-primary composer-send rec-send', 'aria-label': 'Send voice message' }, icon('send', 20));
+  const recBar = h('div', { class: 'rec-bar', role: 'status', 'aria-label': 'Recording a voice message' }, recCancel,
+    h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), recTime, h('span', { class: 'rec-level', 'aria-hidden': 'true' }, recBars), recSend);
+
+  // Editing one of my messages: the box shows it, a strip above says so.
+  let editing = null;
+  const editBox = h('div', { class: 'edit-strip', hidden: true });
+
+  const form = h('form', { class: 'composer empty' + (compact ? ' compact' : '') + (voiceOk ? ' can-voice' : '') },
+    h('div', { class: 'composer-extras' }, editBox, tray, previewBox),
+    plusWrap, expand, area, sendBtn, micBtn, recBar, picker);
   function syncState() {
     const hasText = !!area.value.trim();
-    form.classList.toggle('typing', !keepPlus && (document.activeElement === area || hasText));
-    form.classList.toggle('empty', !hasText && !files.length);
+    form.classList.toggle('typing', !keepPlus && (document.activeElement === area || hasText || !!editing));
+    form.classList.toggle('empty', !hasText && !files.length && !editing);
+    form.classList.toggle('editing', !!editing);
   }
+
+  /* recording */
+  let recording = null;
+  let levels = [];
+  async function startRec() {
+    if (recording) return;
+    levels = [];
+    recBars.forEach((b) => { b.style.transform = 'scaleY(.15)'; });
+    recTime.textContent = '0:00';
+    form.classList.add('recording');
+    try {
+      recording = await startRecording((lvl, secs) => {
+        recTime.textContent = fmtDur(secs);
+        levels.push(lvl);
+        if (levels.length > recBars.length) levels.shift();
+        for (let i = 0; i < recBars.length; i++) {
+          const v = levels[levels.length - recBars.length + i];
+          recBars[i].style.transform = 'scaleY(' + (v === undefined ? 0.15 : Math.max(0.15, Math.min(1, v * 1.6))) + ')';
+        }
+      });
+      recording.onAutoStop = () => finishRec(true);
+      recSend.focus({ preventScroll: true });
+    } catch (e) {
+      form.classList.remove('recording');
+      recording = null;
+      toast(e && e.message === 'no_mic' ? 'Commu may not use the microphone. Allow it in your browser settings, then try again.' : 'Recording does not work on this device.', 'error');
+    }
+  }
+  async function finishRec(send) {
+    const r = recording;
+    if (!r) return;
+    recording = null;
+    form.classList.remove('recording');
+    if (!send) { r.cancel(); return; }
+    const out = await r.stop();
+    if (!out || !out.blob.size) { toast('Nothing was recorded.', 'error'); return; }
+    sendDraft(convId, { kind: 'voice', ...out });
+  }
+  micBtn.addEventListener('click', startRec);
+  recCancel.addEventListener('click', () => finishRec(false));
+  recSend.addEventListener('click', () => finishRec(true));
+  form.cleanup = () => { if (recording) { recording.cancel(); recording = null; } };
+
+  /* editing */
+  function startEdit(m) {
+    if (m.type === 'code') { openCodeDialog(convId, '', { editing: m }); return; }
+    files = [];
+    renderTray();
+    preview = null;
+    renderPreview();
+    editing = m;
+    clear(editBox).append(icon('pencil', 18), h('span', { class: 'grow' }, h('strong', null, 'Edit your message')),
+      h('button', { type: 'button', class: 'tray-x', 'aria-label': 'Stop editing', onclick: stopEdit }, icon('close', 16)));
+    editBox.hidden = false;
+    area.value = m.text || '';
+    grow();
+    syncState();
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+  }
+  function stopEdit() {
+    if (!editing) return;
+    editing = null;
+    editBox.hidden = true;
+    area.value = '';
+    grow();
+    syncState();
+  }
+  form.startEdit = startEdit;
   expand.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
   // Tapping Send must not take the focus from the message box: on a phone that would close the keyboard.
   // So the press keeps the focus where it is, and the send happens when the finger lifts. (Safari drops the click
@@ -311,7 +522,7 @@ export function createComposer(convId, { compact = false } = {}) {
   const typingStop = () => { if (typingSentAt) { sendTyping(convId, true); typingSentAt = 0; } };
   area.addEventListener('blur', () => { if (!area.value.trim()) typingStop(); });
   area.addEventListener('input', () => {
-    if (area.value.trim()) {
+    if (area.value.trim() && !editing) {
       if (Date.now() - typingSentAt > 3000) { sendTyping(convId); typingSentAt = Date.now(); }
     } else typingStop();
     grow();
@@ -325,11 +536,21 @@ export function createComposer(convId, { compact = false } = {}) {
   if (touchFirst) area.setAttribute('enterkeyhint', 'enter');
   area.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touchFirst) { e.preventDefault(); form.requestSubmit(); }
+    if (e.key === 'Escape' && editing) { e.preventDefault(); stopEdit(); }
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const typingNow = document.activeElement === area || document.activeElement === sendBtn;
     const text = area.value.trim();
+    if (editing) {
+      const m = editing;
+      if (!text) { toast('A message cannot be empty.', 'error'); return; }
+      if (tooLong(text)) { toast('This message is too long.', 'error'); return; }
+      stopEdit();
+      if (typingNow) area.focus({ preventScroll: true });
+      if (text !== (m.text || '').trim()) editMessage(convId, m, text).catch((er) => toast(plainError(er), 'error'));
+      return;
+    }
     if (!text && !files.length) return;
     if (tooLong(text)) { toast('This message is too long. Please split it in two.', 'error'); return; }
     if (files.length) sendDraft(convId, { kind: 'media', files: files.slice(), text });
@@ -357,8 +578,65 @@ export function createThread(convId) {
   const name = conv.peer.username;
   S.viewing = convId;
 
-  const list = createMessageList(convId);
-  const composer = createComposer(convId);
+  let composer = null;
+  const list = createMessageList(convId, { onEdit: (m) => composer && composer.startEdit(m) });
+  composer = createComposer(convId);
+
+  /* search in this conversation: the whole history is opened here and searched on this device */
+  const sInput = h('input', { type: 'search', class: 'input search-input', placeholder: 'Search in this chat', 'aria-label': 'Search in this conversation', enterkeyhint: 'search', autocomplete: 'off' });
+  const sCount = h('span', { class: 'search-count', 'aria-live': 'polite' });
+  const sUp = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Earlier match', title: 'Earlier match' }, icon('chevronUp', 20));
+  const sDown = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Later match', title: 'Later match' }, icon('chevronDown', 20));
+  const sClose = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close search', title: 'Close search' }, icon('close', 20));
+  const searchBar = h('div', { class: 'search-bar', role: 'search', hidden: true }, icon('search', 18), sInput, sCount, sUp, sDown, sClose);
+  let hits = [];
+  let at = -1;
+  let searchTimer = 0;
+  let loadingAll = null;
+  async function loadAll() {
+    while (rec(convId).more) await loadMessages(convId, true);
+  }
+  function showHit() {
+    sUp.disabled = at <= 0;
+    sDown.disabled = at < 0 || at >= hits.length - 1;
+    const q = sInput.value.trim().toLowerCase();
+    sCount.textContent = !q ? '' : hits.length ? (hits.length - at) + ' of ' + hits.length : 'No match';
+    list.setSearch(q, hits, at >= 0 ? hits[at] : null);
+  }
+  async function runSearch() {
+    const q = sInput.value.trim().toLowerCase();
+    if (!q) { hits = []; at = -1; showHit(); return; }
+    if (rec(convId).more) {
+      sCount.textContent = 'Searching...';
+      loadingAll = loadingAll || loadAll().catch(() => {});
+      await loadingAll;
+      if (sInput.value.trim().toLowerCase() !== q) return;
+    }
+    hits = messagesOf(convId).filter((m) => m.kind === 'msg' && typeof m.id === 'number' && searchText(m).includes(q)).map((m) => m.id);
+    at = hits.length - 1; // the newest match first
+    showHit();
+  }
+  function openSearch() {
+    searchBar.hidden = false;
+    el.classList.add('searching');
+    sInput.focus();
+    sInput.select();
+  }
+  function closeSearch() {
+    searchBar.hidden = true;
+    el.classList.remove('searching');
+    sInput.value = '';
+    hits = []; at = -1;
+    list.setSearch('', [], null);
+  }
+  sInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 220); });
+  sInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (e.shiftKey) { if (at < hits.length - 1) { at++; showHit(); } } else if (at > 0) { at--; showHit(); } }
+    if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
+  });
+  sUp.addEventListener('click', () => { if (at > 0) { at--; showHit(); } });
+  sDown.addEventListener('click', () => { if (at < hits.length - 1) { at++; showHit(); } });
+  sClose.addEventListener('click', closeSearch);
 
   // The name is a button: it opens the safety number. Under it, one quiet line: online, and how safe the chat is.
   const presence = h('span', { class: 'presence-text' });
@@ -445,6 +723,7 @@ export function createThread(convId) {
   const more = menu({
     label: 'More', iconName: 'more', ariaLabel: 'More options for this conversation', className: 'head-act',
     items: [
+      { label: 'Search in this chat', icon: 'search', onSelect: openSearch },
       { label: 'Photos, videos and links', icon: 'gallery', onSelect: () => openGallery(convId) },
       { label: 'Send code', icon: 'code', onSelect: () => openCodeDialog(convId) },
       { label: 'Safety number', icon: 'shield', onSelect: () => togglePanel(true) },
@@ -468,7 +747,7 @@ export function createThread(convId) {
     h('div', { class: 'thread-actions' }, callBtn('phone', 'Call', 'Voice call', false), callBtn('video', 'Video', 'Video call', true), more));
   chip.addEventListener('click', () => togglePanel());
 
-  const el = h('div', { class: 'thread' }, head, panel, list.el, composer);
+  const el = h('div', { class: 'thread' }, head, searchBar, panel, list.el, composer);
 
   renderHead();
   const offs = [
@@ -491,6 +770,8 @@ export function createThread(convId) {
     destroy() {
       offs.forEach((f) => f());
       list.destroy();
+      clearTimeout(searchTimer);
+      if (composer.cleanup) composer.cleanup();
       if (S.viewing === convId) S.viewing = null;
     }
   };

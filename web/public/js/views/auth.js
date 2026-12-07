@@ -89,7 +89,7 @@ export function showBadDeviceLink(root, message, onContinue) {
 
 /* ---------- password strength, shown live while choosing one ---------- */
 
-function strengthMeter(input, others) {
+export function strengthMeter(input, others) {
   const fill = h('span', { class: 'meter-fill' });
   const label = h('strong', null);
   const hint = h('span', null);

@@ -7,6 +7,7 @@ import { fmtDur } from '../media.js';
 import { highlight, langById } from '../highlight.js';
 import { toast } from '../ui.js';
 import { openViewer } from './gallery.js';
+import { voicePlayer } from '../voice.js';
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
 const TRAIL = /[.,;:!?)\]}'"]+$/;
@@ -203,6 +204,7 @@ export function messageContent(m, convId) {
   if (m.bad) return [h('p', { class: 'msg-text bad' }, 'This message could not be opened.')];
   if (m.type === 'unknown') return [h('p', { class: 'msg-text bad' }, 'This kind of message is not supported yet. Update Commu to see it.')];
   if (m.type === 'code') return [codeBlock(m.text, m.lang)];
+  if (m.type === 'voice') return [voicePlayer(m.item || {}, { sending: !!(m.pending || m.failed) })];
   if (m.type === 'media') {
     if (m.pending || m.failed) {
       const n = m.count || 0;

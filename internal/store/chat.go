@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Message is the wire shape of a stored message or clear marker.
@@ -15,6 +16,8 @@ type Message struct {
 	IV     string `json:"iv"`
 	CT     string `json:"ct"`
 	At     int64  `json:"at"`
+	// EditedAt is set when the sender replaced the content (PROTOCOL.md 4).
+	EditedAt int64 `json:"edited_at,omitempty"`
 }
 
 // Peer is the other person in a conversation.
@@ -102,8 +105,8 @@ func sortByActivity(c []Conversation) {
 
 func (s *Store) lastMessage(ctx context.Context, convID string) (*Message, error) {
 	var m Message
-	err := s.db.QueryRowContext(ctx, `SELECT m.id, u.username, m.kind, m.iv, m.ct, m.at FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conv_id = ? ORDER BY m.id DESC LIMIT 1`, convID).
-		Scan(&m.ID, &m.Sender, &m.Kind, &m.IV, &m.CT, &m.At)
+	err := s.db.QueryRowContext(ctx, `SELECT m.id, u.username, m.kind, m.iv, m.ct, m.at, COALESCE(m.edited_at, 0) FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conv_id = ? ORDER BY m.id DESC LIMIT 1`, convID).
+		Scan(&m.ID, &m.Sender, &m.Kind, &m.IV, &m.CT, &m.At, &m.EditedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -196,7 +199,7 @@ func (s *Store) Messages(ctx context.Context, convID string, before int64, limit
 	if before <= 0 {
 		before = 1<<62 - 1
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT m.id, u.username, m.kind, m.iv, m.ct, m.at FROM messages m JOIN users u ON u.id = m.sender_id
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id, u.username, m.kind, m.iv, m.ct, m.at, COALESCE(m.edited_at, 0) FROM messages m JOIN users u ON u.id = m.sender_id
 		WHERE m.conv_id = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?`, convID, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list messages: %w", err)
@@ -205,7 +208,7 @@ func (s *Store) Messages(ctx context.Context, convID string, before int64, limit
 	out := []Message{}
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.Sender, &m.Kind, &m.IV, &m.CT, &m.At); err != nil {
+		if err := rows.Scan(&m.ID, &m.Sender, &m.Kind, &m.IV, &m.CT, &m.At, &m.EditedAt); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
 		out = append(out, m)
@@ -324,4 +327,31 @@ WHERE a.message_id IS NOT NULL AND (c.user_a = ?1 OR c.user_b = ?1)`, userID).Sc
 		return st, fmt.Errorf("file stats: %w", err)
 	}
 	return st, nil
+}
+
+// EditWindow is how long a sender may edit a message.
+var EditWindow = 48 * time.Hour
+
+// ErrNotEditable means the message is not the caller's, not a message, or too old to edit.
+var ErrNotEditable = errors.New("not editable")
+
+// EditMessage replaces the ciphertext of the caller's own recent message.
+func (s *Store) EditMessage(ctx context.Context, convID string, msgID, senderID int64, iv, ct string) (*Message, error) {
+	now := nowMs()
+	res, err := s.db.ExecContext(ctx, `UPDATE messages SET iv = ?, ct = ?, edited_at = ?
+		WHERE id = ? AND conv_id = ? AND sender_id = ? AND kind = 'msg' AND at > ?`,
+		iv, ct, now, msgID, convID, senderID, now-EditWindow.Milliseconds())
+	if err != nil {
+		return nil, fmt.Errorf("edit message: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotEditable
+	}
+	var m Message
+	err = s.db.QueryRowContext(ctx, `SELECT m.id, u.username, m.kind, m.iv, m.ct, m.at, COALESCE(m.edited_at, 0) FROM messages m
+		JOIN users u ON u.id = m.sender_id WHERE m.id = ?`, msgID).Scan(&m.ID, &m.Sender, &m.Kind, &m.IV, &m.CT, &m.At, &m.EditedAt)
+	if err != nil {
+		return nil, fmt.Errorf("read edited message: %w", err)
+	}
+	return &m, nil
 }

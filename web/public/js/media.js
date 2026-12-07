@@ -11,7 +11,8 @@ const KEEP_SMALL_VIDEO = 8 * 1024 * 1024;
 const KEEP_GIF = 8 * 1024 * 1024;
 
 /** What a reader agrees to show. Anything else (SVG, HTML...) is never turned into a viewable object. */
-export const SAFE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime']);
+export const SAFE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime',
+  'audio/webm', 'audio/ogg', 'audio/mp4']);
 
 export const isImageFile = (f) => /^image\/(jpeg|png|webp|gif|heic|heif|avif|bmp)$/i.test(f.type) || (!f.type && /\.(jpe?g|png|webp|gif|heic|avif)$/i.test(f.name));
 export const isVideoFile = (f) => /^video\//i.test(f.type) || (!f.type && /\.(mp4|mov|webm|m4v)$/i.test(f.name));

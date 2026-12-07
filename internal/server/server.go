@@ -98,6 +98,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/conversations/{id}/attachments", s.authed(s.handleUpload))
 	mux.HandleFunc("GET /api/attachments/{id}", s.authed(s.handleAttachment))
 	mux.HandleFunc("GET /api/preview", s.authed(s.handlePreview))
+	mux.HandleFunc("POST /api/me/password", s.authed(s.handleChangePassword))
+	mux.HandleFunc("PUT /api/conversations/{id}/messages/{mid}", s.authed(s.handleEdit))
 	mux.HandleFunc("POST /api/me/avatar", s.authed(s.handleAvatarSet))
 	mux.HandleFunc("DELETE /api/me/avatar", s.authed(s.handleAvatarClear))
 	mux.HandleFunc("PUT /api/conversations/{id}/avatar-wrap", s.authed(s.handleAvatarWrap))

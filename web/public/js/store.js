@@ -1,6 +1,6 @@
 // Application state, decryption, live updates. Plaintext lives only in memory here.
 import * as C from './crypto.js';
-import { get, post, del, plainError } from './api.js';
+import { get, post, put, del, plainError } from './api.js';
 import * as socket from './ws.js';
 import { toast } from './ui.js';
 import { play } from './sounds.js';
@@ -101,6 +101,12 @@ export function readPayload(obj) {
     return { type: 'media', text: str(obj.body, 4000), items };
   }
   if (obj.t === 'code') return { type: 'code', text: str(obj.body, 40000), lang: str(obj.lang, 20) };
+  if (obj.t === 'voice' && obj.item) {
+    const item = cleanRef(obj.item);
+    if (!item || !/^audio\/(webm|ogg|mp4)$/.test(item.mime)) return { type: 'unknown', text: '' };
+    const peaks = Array.isArray(obj.item.peaks) ? obj.item.peaks.slice(0, 48).map((v) => Math.max(0, Math.min(31, Math.round(Number(v) || 0)))) : [];
+    return { type: 'voice', text: '', item: { ...item, peaks } };
+  }
   return { type: 'unknown', text: '' };
 }
 
@@ -131,6 +137,7 @@ export function previewOf(m) {
   let what = (m.text || '').replace(/\s+/g, ' ').trim();
   if (m.type === 'media') what = mediaWords(m.items || []) + (what ? ': ' + what : '');
   else if (m.type === 'code') what = 'Code' + (m.lang ? ' (' + m.lang + ')' : '');
+  else if (m.type === 'voice') what = 'Voice message' + (m.item && m.item.dur ? ' ' + Math.floor(m.item.dur / 60) + ':' + String(m.item.dur % 60).padStart(2, '0') : '');
   else if (m.type === 'unknown') what = 'A message this app cannot show yet';
   return who + what.slice(0, 80);
 }
@@ -292,6 +299,10 @@ async function buildPayload(convId, draft, tmp, update) {
     return ref;
   };
   if (draft.kind === 'code') return { obj: { t: 'code', lang: draft.lang || 'plaintext', body: draft.text }, att };
+  if (draft.kind === 'voice') {
+    const ref = await up(draft.blob, 'Sending...', 0, 1);
+    return { obj: { t: 'voice', item: { id: ref.id, key: ref.key, mime: draft.mime, size: ref.size, dur: draft.dur, peaks: draft.peaks } }, att };
+  }
   if (draft.kind === 'text') {
     const obj = { t: 'text', body: draft.text };
     const p = draft.preview;
@@ -351,7 +362,8 @@ export async function sendDraft(convId, draft, retryOf) {
   if (retryOf) r.pending = r.pending.filter((p) => p !== retryOf);
   const shown = draft.kind === 'media'
     ? { type: 'media', items: [], count: draft.files.length, text: draft.text || '' }
-    : draft.kind === 'code' ? { type: 'code', lang: draft.lang, text: draft.text } : { type: 'text', text: draft.text };
+    : draft.kind === 'voice' ? { type: 'voice', text: '', sending: true, item: { dur: draft.dur, peaks: draft.peaks } }
+      : draft.kind === 'code' ? { type: 'code', lang: draft.lang, text: draft.text } : { type: 'text', text: draft.text };
   const tmp = { id: 'tmp' + (++tmpSeq), sender: S.me.username, kind: 'msg', at: Date.now(), pending: true, draft, ...shown };
   r.pending.push(tmp);
   emit('conv:' + convId, { type: 'messages', sent: true });
@@ -387,6 +399,52 @@ export const sendText = (convId, text) => sendDraft(convId, { kind: 'text', text
 
 export function retrySend(convId, tmp) {
   return sendDraft(convId, tmp.draft, tmp);
+}
+
+/* ---------- editing (PROTOCOL.md 4): text and code, by the sender, within 48 hours ---------- */
+
+export const EDIT_WINDOW_MS = 48 * 3600 * 1000;
+export const canEdit = (m) => m && m.kind === 'msg' && !m.bad && m.sender === S.me.username && typeof m.id === 'number' &&
+  (m.type === 'text' || m.type === 'code') && Date.now() - m.at < EDIT_WINDOW_MS;
+
+/** Replaces a message of mine with new text: encrypted exactly like a new message, same id. */
+export async function editMessage(convId, m, newText) {
+  const conv = S.convs.get(convId);
+  if (!conv) return;
+  let obj;
+  if (m.type === 'code') obj = { t: 'code', lang: m.lang || 'plaintext', body: newText };
+  else {
+    obj = { t: 'text', body: newText };
+    const url = (newText.match(/\bhttps?:\/\/[^\s<>"'`]+/i) || [''])[0].replace(/[.,;:!?)\]}'"]+$/, '');
+    if (m.preview && url && m.preview.url === url) { // the same link: keep its card
+      const p = { ...m.preview };
+      obj.preview = { url: p.url, title: p.title, desc: p.desc, site: p.site, kind: p.kind };
+      for (const k of ['author', 'handle', 'text', 'date']) if (p[k]) obj.preview[k] = p[k];
+      if (p.large) obj.preview.large = true;
+      if (p.img) obj.preview.img = p.img;
+      if (p.imgs && p.imgs.length) obj.preview.imgs = p.imgs;
+      if (p.embed) obj.preview.embed = p.embed;
+    }
+  }
+  const key = await getConvKey(conv);
+  const env = await C.encryptMessage(key, convId, S.me.username, obj);
+  const res = await put('/api/conversations/' + convId + '/messages/' + m.id, env);
+  applyEdit(conv, { ...res, ...readPayload(obj) });
+}
+
+function applyEdit(conv, m) {
+  const r = rec(conv.id);
+  const i = r.list.findIndex((x) => x.id === m.id);
+  if (i >= 0) r.list[i] = { ...r.list[i], ...m };
+  if (conv.last && conv.last.id === m.id) { conv.last = { ...conv.last, iv: m.iv, ct: m.ct }; conv.preview = previewOf(m); }
+  emit('conv:' + conv.id, { type: 'messages', edited: m.id });
+  emit('convs');
+}
+
+async function onEdit(ev) {
+  const conv = S.convs.get(ev.conv);
+  if (!conv || !ev.message) return;
+  applyEdit(conv, await decorate(conv, ev.message));
 }
 
 export function discardFailed(convId, tmp) {
@@ -568,8 +626,12 @@ async function onClear(ev) {
 async function resync() {
   try {
     await loadAll();
+    // Anything may have changed while the socket was down (new messages, edits, a cleared chat): the open
+    // conversation is reloaded now, the others the next time they are opened.
     for (const [id, r] of S.recs) {
-      if (r.loaded && S.viewing === id) { r.list = []; r.loaded = false; await loadMessages(id); }
+      if (!r.loaded || r.loading) continue;
+      r.list = []; r.loaded = false; r.more = false;
+      if (S.viewing === id) await loadMessages(id);
     }
   } catch (e) { /* the next reconnect tries again */ }
 }
@@ -609,6 +671,7 @@ export function startLive() {
           toast((ev.by || 'Your friend') + ' opened your invitation. You can chat now.');
           break;
         case 'receipt': onReceipt(ev); break;
+        case 'edit': await onEdit(ev); break;
         case 'typing': if (S.convs.has(ev.conv)) setTyping(ev.conv, !ev.stop); break;
         case 'avatar': { // the peer's picture changed (or was removed)
           const conv = S.convs.get(ev.conv);

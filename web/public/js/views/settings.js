@@ -2,7 +2,9 @@
 import { h, icon, clear, copyText, fmtBytes, fmtExpiry, fmtTime } from '../dom.js';
 import { get, post, del, plainError } from '../api.js';
 import { S, clearAll } from '../store.js';
-import { help, labelWithHelp, confirmDialog, toast, busy, section } from '../ui.js';
+import { help, labelWithHelp, confirmDialog, toast, busy, section, openDialog, passwordField, errorBox } from '../ui.js';
+import * as C from '../crypto.js';
+import { checkKdf, strengthMeter } from './auth.js';
 import { goList } from '../router.js';
 import { createInvitePanel } from './connect.js';
 import { openAddDevice } from './adddevice.js';
@@ -13,6 +15,61 @@ import { SIZES, getTextSize, setTextSize, getSounds, setSounds } from '../prefs.
 import { play } from '../sounds.js';
 
 const sessionDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Change password (PROTOCOL.md 6.1): the current password unlocks the key here (a wrong one fails on this device),
+ * the key is locked again with the new one, and the server only receives the new locked copy and proofs.
+ */
+function openChangePassword() {
+  const username = S.me.username;
+  const oldF = passwordField({ label: 'Current password', autocomplete: 'current-password', noun: 'password' });
+  const newF = passwordField({ label: 'New password', autocomplete: 'new-password', noun: 'password',
+    helpText: 'At least ' + C.MIN_PASSPHRASE + ' characters. Three or four unrelated words are easy to remember and hard to guess. Nobody can reset it, so write it down somewhere safe at home.', helpLabel: 'About the password' });
+  const new2F = passwordField({ label: 'Repeat the new password', autocomplete: 'new-password', noun: 'password' });
+  const meter = strengthMeter(newF.input, () => [username]);
+  const err = errorBox();
+  const note = h('p', { class: 'hint' }, 'Your other devices will be signed out. Sign in there again with the new password.');
+  // a hidden submit button so Enter in any box saves
+  const form = h('form', { class: 'stack-lg' }, oldF.root, newF.root, meter.el, new2F.root, note, err.el, h('button', { type: 'submit', hidden: true }));
+  let dlg = null;
+  async function save(btn) {
+    err.set('');
+    if (!oldF.input.value) { err.set('Please type your current password.'); oldF.input.focus(); return; }
+    const strength = meter.check();
+    if (!strength.ok) { meter.update(); err.set(strength.label + '. ' + strength.hint); newF.input.focus(); return; }
+    if (newF.input.value !== new2F.input.value) { err.set('The two new passwords are not the same. Please type them again.'); new2F.input.focus(); return; }
+    if (newF.input.value === oldF.input.value) { err.set('The new password is the same as the current one.'); newF.input.focus(); return; }
+    try {
+      await busy(btn, 'Changing... this takes a moment', async () => {
+        const k = await checkKdf(username);
+        const old = await C.deriveFromPassphrase(oldF.input.value, C.unb64u(k.salt), k.iter);
+        const me = await get('/api/me');
+        let priv;
+        try {
+          priv = await C.unwrapIdentity(me.wrap_pass, old.kek, username, true);
+          if (C.b64u(await C.rawPubFromPrivate(priv)) !== me.pub) throw new Error('mismatch');
+        } catch (e) { throw new Error('wrong_current'); }
+        const salt = C.randomBytes(16);
+        const fresh = await C.deriveFromPassphrase(newF.input.value, salt, C.PBKDF2_ITER);
+        const wrap_pass = await C.wrapIdentity(priv, fresh.kek, username);
+        await post('/api/me/password', { old_auth: C.b64u(old.auth), kdf: { salt: C.b64u(salt), iter: C.PBKDF2_ITER }, auth: C.b64u(fresh.auth), wrap_pass });
+      });
+      dlg.close();
+      toast('Your password is changed. Use the new one from now on.');
+    } catch (ex) {
+      err.set(ex && ex.message === 'wrong_current' ? 'Your current password is not right.' : plainError(ex));
+    }
+  }
+  form.addEventListener('submit', (e) => { e.preventDefault(); save(dlg.foot.querySelector('.btn-primary')); });
+  dlg = openDialog({
+    title: 'Change password', content: form,
+    actions: [
+      { label: 'Cancel', kind: 'ghost' },
+      { label: 'Change password', kind: 'primary', onClick: (close, btn) => save(btn) }
+    ]
+  });
+  oldF.input.focus();
+}
 
 export function createSettings({ onLock, onSignOut }) {
   const el = h('div', { class: 'settings' });
@@ -151,6 +208,7 @@ export function createSettings({ onLock, onSignOut }) {
         h('div', { class: 'card-sub' }, labelWithHelp('Nobody can reset it',
           'Your password locks your key, and only you know it. Not even the person who runs Commu can reset it. If you forget it, you will need a new account, and the chats of this one stay locked for good.', 'About your password')),
         h('p', { class: 'muted' }, 'Keep your password written down somewhere safe at home.'),
+        h('div', null, h('button', { type: 'button', class: 'btn btn-ghost', onclick: openChangePassword }, icon('lock', 18), 'Change password')),
         h('p', null, h('a', { href: '/security.html', target: '_blank', rel: 'noopener' }, 'How Commu keeps your chats private'))),
       section('This device',
         h('p', { class: 'muted' }, 'Signed in as ' + S.me.username + '.'),

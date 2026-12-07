@@ -109,6 +109,11 @@ func (h *Hub) KickSession(sessionID int64, reason string) {
 	h.kick(func(c *client) bool { return c.sessionID == sessionID }, reason)
 }
 
+// KickUserExcept signs out every socket of a user but those of one session (after a password change).
+func (h *Hub) KickUserExcept(userID, keepSession int64, reason string) {
+	h.kick(func(c *client) bool { return c.userID == userID && c.sessionID != keepSession }, reason)
+}
+
 // KickUser does the same for every session of a user.
 func (h *Hub) KickUser(userID int64, reason string) {
 	h.kick(func(c *client) bool { return c.userID == userID }, reason)

@@ -51,17 +51,20 @@
         <li><strong>One key per conversation,</strong> that only the two of you can make.</li>
         <li><strong>The server stores locked copies</strong> so your history is on all your devices. To the server they are scrambled noise.</li>
         <li><strong>Ticks</strong> show when a message reached your friend and when they read it. The server sees when, never what.</li>
+        <li><strong>Editing a message</strong> locks the new words the same way and replaces the old locked copy. The server sees that it changed, not what.</li>
+        <li><strong>Search happens on your device.</strong> The server cannot read your messages, so it could not search them anyway.</li>
       </ul>
     </section>
 
     <section class="feature" id="media" aria-labelledby="h-media">
       <div class="feature-head">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
-        <h2 id="h-media">Photos, videos, links and code</h2>
+        <h2 id="h-media">Photos, videos, voice messages, links and code</h2>
       </div>
       <p class="tldr">Locked like messages, each file with its own key.</p>
       <ul class="facts">
         <li><strong>Made smaller on your device</strong> before sending. The hidden details in photos, like where they were taken, are removed.</li>
+        <li><strong>Voice messages</strong> are recorded on your device and locked like photos.</li>
         <li><strong>Each file gets its own lock,</strong> and its key travels inside your locked message. The server keeps files it cannot open.</li>
         <li><strong>Link previews</strong> are fetched by the Commu server for you, the sender. It learns the link, not the message or who gets it. Your friend's phone does not visit the site.</li>
         <li><strong>YouTube videos</strong> play inside the chat only when you tap them. Until that tap, nothing is loaded from YouTube.</li>
@@ -108,6 +111,7 @@
         <li><strong>It must be strong.</strong> Commu refuses short, common or easy passwords when you make your account.</li>
         <li><strong>Three or four unrelated words</strong> are best, like "grandma likes blue tea".</li>
         <li><strong>Nobody can reset it,</strong> not even the person who runs Commu. That is what keeps your chats yours.</li>
+        <li><strong>You can change it</strong> in Settings. Your device locks your key again with the new one, and your other devices are signed out.</li>
         <li><strong>Forgot it?</strong> Make a new account with a new invite. The old chats stay locked for good.</li>
       </ul>
     </section>
@@ -163,7 +167,7 @@
           <li>Usernames</li>
           <li>Who chats with whom</li>
           <li>When messages are sent, delivered and read, and their size</li>
-          <li>The size of each photo or video</li>
+          <li>The size of each photo, video or voice message</li>
           <li>Links you ask a preview for</li>
           <li>Who is online or in a call</li>
           <li>When someone is typing (not what)</li>
@@ -173,7 +177,7 @@
         <h3>It cannot see</h3>
         <ul>
           <li>What any message says</li>
-          <li>Your photos and videos</li>
+          <li>Your photos, videos and voice messages</li>
           <li>What is said or shown in a call</li>
           <li>Your password</li>
           <li>Your unlocked key</li>

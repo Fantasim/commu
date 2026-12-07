@@ -236,3 +236,17 @@ func (s *Store) InviteInfo(ctx context.Context, code string) (inviter string, er
 	}
 	return inviter, nil
 }
+
+// ChangePassword stores the material of a new password and ends every other session of the user.
+func (s *Store) ChangePassword(ctx context.Context, userID, keepSession int64, kdfSalt string, kdfIter int, authSalt, authHash []byte, wrapPass string) error {
+	return withTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET kdf_salt = ?, kdf_iter = ?, auth_salt = ?, auth_hash = ?, wrap_pass = ? WHERE id = ?`,
+			kdfSalt, kdfIter, authSalt, authHash, wrapPass, userID); err != nil {
+			return fmt.Errorf("update password: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND id <> ?`, userID, keepSession); err != nil {
+			return fmt.Errorf("end other sessions: %w", err)
+		}
+		return nil
+	})
+}

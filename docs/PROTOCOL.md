@@ -86,7 +86,11 @@ Message plaintext is UTF-8 JSON, one of (unknown `t` values are shown as "not su
 {"t":"text",  "body":"...", "preview"?: preview}                              link preview, see 4.2
 {"t":"media", "body"?:"caption", "items":[att, ...]}                          1 to 10 photos/videos, see 4.1
 {"t":"code",  "lang":"python", "body":"..."}                                  a code snippet
+{"t":"voice", "item": att + {dur, peaks:[0..31, ...]}}                         a voice message, see 4.4
 ```
+
+**Editing** (text and code only, by their sender, within 48 hours): the sender encrypts the new payload exactly like
+a new message (same AAD) and replaces the stored `iv`/`ct` (6.3); the message keeps its id and gets `edited_at`.
 
 Padding: append `0x00` bytes so the JSON length is a multiple of 32 before encrypting; the reader trims trailing
 `0x00`. Envelope on the wire:
@@ -161,6 +165,17 @@ Both private keys stay constant for the life of the account, so the history kept
 every device of the account. There is no forward secrecy by design: it is the price of a history shared by all
 your devices. State this honestly in the UI help.
 
+### 4.4 Voice messages
+
+Recorded in the browser (MediaRecorder: Opus in WebM or Ogg, AAC in MP4 on Safari; about 32 kbit/s; at most
+5 minutes), then sent as an attachment (4.1) with `mime` `audio/webm|audio/ogg|audio/mp4`, `dur` in seconds and
+`peaks`: up to 48 numbers 0..31 drawn as the waveform. Readers accept only those audio types.
+
+### 4.5 Search
+
+The server cannot read messages, so it cannot search them: the browser loads the conversation's history, opens it
+and searches the text (messages, captions, code, link titles) itself.
+
 ## 5. Calls
 
 WebRTC between the two browsers (DTLS-SRTP). The server only relays signalling over the WebSocket and hands out
@@ -201,6 +216,7 @@ with an HTTP status; codes are stable strings the UI maps to plain words.
 | `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass}` | `201 {...me, conversation?}`, signed in. `conversation` (6.3) is present when the invite was a member's: inviting someone means wanting to talk to them, so the conversation between the new member and the inviter is created with the account, no request to accept. The inviter gets a live `conversation.new` event. `400 bad_invite`, `409 name_taken` |
 | `POST /api/login` | `{username,auth}` | `200 me` or `401 bad_login` (same for unknown user) |
 | `POST /api/logout` | | `204` |
+| `POST /api/me/password` | `{old_auth, kdf:{salt,iter}, auth, wrap_pass}` | `204`. The browser proves the current password (`old_auth`, checked like a sign-in, with the same lockouts) and sends the private key re-wrapped under the new one (3). Every other session of the account ends. `401 bad_login` |
 | `GET /api/me` | | `me` (signed in) |
 | `POST /api/devices/links` | `{id,auth,wrap}` | `201 {expires_at}` (10 min). Replaces the account's other open device link (3.1) |
 | `DELETE /api/devices/links/{id}` | | `204` |
@@ -239,7 +255,7 @@ tested. Each failure and each lock is logged with the IP and the kind of check, 
 
 `conversation` = `{id, peer:{username,pub,avatar?:{id,wrap}}, created_at, unread, last:null|message, peer_delivered, peer_read, my_wrap}`
 (`peer_delivered`/`peer_read` = the highest message id the peer's devices received / the peer read: the ticks);
-`message` = `{id, sender, kind:"msg"|"clear", iv, ct, at}` (`id` increases monotonically per server; `clear`
+`message` = `{id, sender, kind:"msg"|"clear", iv, ct, at, edited_at?}` (`id` increases monotonically per server; `clear`
 messages have empty `iv`/`ct`).
 
 | Call | Body | Result |
@@ -247,6 +263,7 @@ messages have empty `iv`/`ct`).
 | `GET /api/conversations` | | `[conversation]`, most recent first |
 | `GET /api/conversations/{id}/messages?before=<id>&limit=<n≤100>` | | `[message]` ascending |
 | `POST /api/conversations/{id}/messages` | `{iv,ct,att?:[id]}` (ct ≤ 48 KiB, ≤ 30 attachment ids: the caller's own, unlinked uploads in this conversation) | `201 {id,at}`. `400 bad_attachment` |
+| `PUT /api/conversations/{id}/messages/{mid}` | `{iv,ct}` | `200 message` with `edited_at`; only the sender, only a `msg`, within 48 h (`403 not_editable`). Both members get an `edit` event |
 | `POST /api/conversations/{id}/attachments` | raw encrypted bytes, `Content-Type: application/octet-stream`, ≤ 100 MB | `201 {id}`. `413 too_large`, `507 storage_full` (each member holds at most 4 GB of files) |
 | `GET /api/attachments/{id}` | | the encrypted bytes (members of its conversation only, else `404`), cacheable: they never change |
 | `GET /api/preview?url=` | | `{url,title,description,site,kind,large,author?,handle?,text?,published?,image?:b64,image_type?,extra?:[{image,image_type}],embed?:{provider,id}}` (4.2). `400 bad_link`, `422 no_preview`, `429 slow_down` (60 per hour per member) |
@@ -290,6 +307,7 @@ Server to client:
 | `call.accept` / `call.decline` / `call.end` | `conv`, `cid`, `from` |
 | `call.signal` | `conv`, `cid`, `from`, `env` |
 | `presence` | `username`, `online` (peers only) |
+| `edit` | `conv`, `message`: a message was edited (new `iv`/`ct`, `edited_at`) |
 | `receipt` | `conv`, `delivered`, `read`: how far the peer received and read (positions only move forward, never past the newest message) |
 | `avatar` | `conv`, `avatar`: `{id,wrap}` or `null`: the peer's picture changed (4.3) |
 | `device.linked` | `label`: a QR device link of this account was just used (3.1) |

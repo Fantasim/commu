@@ -229,3 +229,41 @@ func (s *Server) handleICE(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, out)
 }
+
+// handleEdit replaces the ciphertext of the caller's own recent message (PROTOCOL.md 4); both members see it live.
+func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.member(w, r)
+	if !ok {
+		return
+	}
+	mid, err := strconv.ParseInt(r.PathValue("mid"), 10, 64)
+	if err != nil || mid <= 0 {
+		apiError(w, http.StatusNotFound, "not_found", "No such message.")
+		return
+	}
+	var body struct {
+		IV string `json:"iv"`
+		CT string `json:"ct"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if _, ok := decodeLen(body.IV, 12); !ok || !validB64(body.CT, maxCiphertext) {
+		apiError(w, http.StatusBadRequest, "bad_request", "That message could not be saved.")
+		return
+	}
+	sess := sessionOf(r)
+	m, err := s.st.EditMessage(r.Context(), c.ID, mid, sess.UserID, body.IV, body.CT)
+	if errors.Is(err, store.ErrNotEditable) {
+		apiError(w, http.StatusForbidden, "not_editable", "That message cannot be edited any more.")
+		return
+	}
+	if err != nil {
+		s.internal(w, "edit message", err)
+		return
+	}
+	ev := map[string]any{"t": "edit", "conv": c.ID, "message": m}
+	s.hub.Send(c.PeerID, ev)
+	s.hub.Send(sess.UserID, ev)
+	writeJSON(w, http.StatusOK, m)
+}

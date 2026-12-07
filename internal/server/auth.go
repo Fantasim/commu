@@ -285,3 +285,48 @@ func uaLabel(ua string) string {
 	}
 	return browser + " on " + osName
 }
+
+// handleChangePassword re-keys the account with a new password (PROTOCOL.md 6.1): the browser proves the current
+// password and sends the private key re-wrapped under the new one; the server never sees either password. Every
+// other session ends, so a device that knew the old password is signed out.
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	sess := sessionOf(r)
+	keys := []lockKey{ipLock(r), userLock(sess.Username)}
+	if s.locked(w, r, keys...) {
+		return
+	}
+	var body struct {
+		OldAuth  string  `json:"old_auth"`
+		Kdf      kdfJSON `json:"kdf"`
+		Auth     string  `json:"auth"`
+		WrapPass string  `json:"wrap_pass"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	u, err := s.st.UserByID(r.Context(), sess.UserID)
+	if err != nil {
+		s.internal(w, "change password lookup", err)
+		return
+	}
+	old, okO := decodeLen(body.OldAuth, 32)
+	if !okO || !store.CheckProof(u.AuthSalt, u.AuthHash, old) {
+		s.failed(r, "password change", keys...)
+		apiError(w, http.StatusUnauthorized, "bad_login", "Your current password is not right.")
+		return
+	}
+	auth, okA := decodeLen(body.Auth, 32)
+	_, okS := decodeLen(body.Kdf.Salt, 16)
+	if !okA || !okS || body.Kdf.Iter < 300_000 || body.Kdf.Iter > 5_000_000 || !validB64(body.WrapPass, 4096) {
+		apiError(w, http.StatusBadRequest, "bad_request", "Some details are not valid.")
+		return
+	}
+	aSalt, aHash := store.NewProof(auth)
+	if err := s.st.ChangePassword(r.Context(), u.ID, sess.ID, body.Kdf.Salt, body.Kdf.Iter, aSalt, aHash, body.WrapPass); err != nil {
+		s.internal(w, "change password", err)
+		return
+	}
+	s.succeeded(r, userLock(sess.Username))
+	s.hub.KickUserExcept(u.ID, sess.ID, "session_ended")
+	noContent(w)
+}
