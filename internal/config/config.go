@@ -23,6 +23,8 @@ type Config struct {
 	TurnMinPort  int    // relay port range
 	TurnMaxPort  int
 	TurnSecret   string // shared secret for time-limited TURN credentials
+
+	GiphyKey string // optional: GIPHY API key; empty = no GIF search (stickers still work)
 }
 
 // Load reads and validates the environment.
@@ -39,6 +41,7 @@ func Load() (Config, error) {
 		TurnMinPort:  envInt("COMMU_TURN_MIN_PORT", 49160),
 		TurnMaxPort:  envInt("COMMU_TURN_MAX_PORT", 49260),
 		TurnSecret:   os.Getenv("COMMU_TURN_SECRET"),
+		GiphyKey:     os.Getenv("COMMU_GIPHY_KEY"),
 	}
 	var errs []string
 	if len(c.Secret) < 32 {

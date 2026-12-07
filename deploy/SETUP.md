@@ -7,7 +7,7 @@ Runs at **https://private.arysociety.com** on the same server as MySpace (set up
 | What | Where |
 |---|---|
 | Binary | `/opt/commu/commu` (previous version `commu.old`) |
-| Settings | `/etc/commu/commu.env` (mode 640, root:commu). Holds two secrets (an old `COMMU_GATE_PASSWORD` line is ignored). |
+| Settings | `/etc/commu/commu.env` (mode 640, root:commu). Holds two secrets (an old `COMMU_GATE_PASSWORD` line is ignored), and optionally `COMMU_GIPHY_KEY` (a GIPHY API key: turns on the GIF search; without it only stickers are offered). |
 | Database | `/var/lib/commu/commu.db` (SQLite, WAL). Holds ciphertext, public keys, wrapped private keys. |
 | Backups | `/var/lib/commu/backups/commu-<stamp>.db`, one per deploy, the newest 14 are kept (a failed backup stops the deploy) |
 | Service | systemd unit `commu`, user `commu`, hardened (can write only `/var/lib/commu`) |

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "hello",
+    "label": "Hello!"
+  },
+  {
+    "id": "thank-you",
+    "label": "Thank you"
+  },
+  {
+    "id": "love",
+    "label": "Love you"
+  },
+  {
+    "id": "ha-ha",
+    "label": "Ha ha!"
+  },
+  {
+    "id": "ok",
+    "label": "OK!"
+  },
+  {
+    "id": "good-morning",
+    "label": "Good morning"
+  },
+  {
+    "id": "good-night",
+    "label": "Good night"
+  },
+  {
+    "id": "hugs",
+    "label": "Hugs"
+  },
+  {
+    "id": "heart",
+    "label": "Heart"
+  },
+  {
+    "id": "thumbs-up",
+    "label": "Thumbs up, great!"
+  },
+  {
+    "id": "bravo",
+    "label": "Bravo!"
+  },
+  {
+    "id": "congrats",
+    "label": "Congrats!"
+  },
+  {
+    "id": "happy-birthday",
+    "label": "Happy birthday"
+  },
+  {
+    "id": "miss-you",
+    "label": "Miss you"
+  },
+  {
+    "id": "get-well",
+    "label": "Get well soon"
+  },
+  {
+    "id": "coffee",
+    "label": "Coffee?"
+  },
+  {
+    "id": "on-my-way",
+    "label": "On my way"
+  },
+  {
+    "id": "sorry",
+    "label": "Sorry"
+  },
+  {
+    "id": "wow",
+    "label": "Wow!"
+  },
+  {
+    "id": "yes",
+    "label": "Yes!"
+  },
+  {
+    "id": "thinking",
+    "label": "Thinking..."
+  },
+  {
+    "id": "flowers",
+    "label": "Flowers for you"
+  },
+  {
+    "id": "nice-day",
+    "label": "Nice day!"
+  },
+  {
+    "id": "sweet-dreams",
+    "label": "Sweet dreams"
+  }
+]

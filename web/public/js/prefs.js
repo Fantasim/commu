@@ -28,3 +28,13 @@ export function getSounds() {
 export function setSounds(on) {
   try { localStorage.setItem('commu.sounds', on ? 'on' : 'off'); } catch (e) { /* storage blocked */ }
 }
+
+// GIFs and stickers: a quiet extra, off until turned on in Settings (saved on this device).
+export function getGifs() {
+  try { return localStorage.getItem('commu.gifs') === 'on'; } catch (e) { return false; }
+}
+
+export function setGifs(on) {
+  try { localStorage.setItem('commu.gifs', on ? 'on' : 'off'); } catch (e) { /* storage blocked */ }
+  window.dispatchEvent(new CustomEvent('commu:gifs', { detail: on }));
+}

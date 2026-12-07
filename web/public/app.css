@@ -893,3 +893,70 @@ dialog.viewer-fs::backdrop { background: transparent; animation: none; }
 @media (max-width: 47.5rem), (pointer: coarse) {
   .input:focus-visible, .input:focus { outline: none; border-color: #8FA79A; }
 }
+
+/* ---------- GIFs and stickers ---------- */
+.composer-field { flex: 1; min-width: 0; position: relative; display: flex; }
+.composer-field .composer-input { flex: 1; }
+.composer.has-fun .composer-input { padding-right: 3rem; }
+.composer-fun { position: absolute; right: .3rem; bottom: .3rem; width: 2.4rem; height: 2.4rem; padding: 0; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--muted-2); cursor: pointer;
+  transition: color .15s, background-color .15s, transform .15s var(--ease-out); }
+.composer-fun:hover { color: var(--text); background: var(--raise); }
+.composer-fun:active { transform: scale(.9); }
+.composer-fun[aria-expanded="true"] { color: var(--mint); }
+@media (max-width: 47.5rem) { .composer-fun { width: 36px; height: 36px; right: 4px; bottom: 4px; } .composer.has-fun .composer-input { padding-right: 2.75rem; } }
+
+.fun-panel { flex: 1 0 100%; order: -1; display: flex; flex-direction: column; height: min(23rem, calc(var(--app-h, 100dvh) * .44));
+  background: var(--surface); border: 1px solid var(--border); border-radius: 1rem; overflow: hidden; animation: fun-up .22s var(--ease-out); }
+@keyframes fun-up { from { opacity: 0; transform: translateY(.75rem); } }
+.fun-tabs { display: flex; align-items: center; gap: .2rem; padding: .25rem .35rem 0 .4rem; border-bottom: 1px solid var(--border); flex: none; }
+.fun-tab { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.75rem; padding: .5rem .85rem; border: 0; border-bottom: 2px solid transparent;
+  margin-bottom: -1px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; transition: color .15s, border-color .15s; }
+.fun-tab:hover { color: var(--text); }
+.fun-tab.on { color: var(--text); border-bottom-color: var(--mint); }
+.fun-tab.on .icon { color: var(--mint); }
+.fun-close { color: var(--muted-2); }
+.fun-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.fun-pane { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .35rem .6rem .75rem; }
+#fun-pane-gifs { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fun-h { font-size: .8125rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: .5rem .25rem .35rem; }
+.sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr)); gap: .25rem; }
+.sticker-pick { aspect-ratio: 1; border: 0; border-radius: .9rem; background: transparent; padding: .3rem; cursor: pointer;
+  transition: transform .15s var(--ease-out), background-color .15s; }
+.sticker-pick:hover { background: var(--raise); }
+.sticker-pick:active { transform: scale(.92); }
+.sticker-pick img { width: 100%; height: 100%; display: block; }
+.sticker-pick.sent, .gif-tile.sent { animation: pick-pop .32s var(--ease-out); }
+@keyframes pick-pop { 40% { transform: scale(.86); } }
+.fun-search-row { display: flex; align-items: center; gap: .5rem; padding: .5rem .6rem .45rem; color: var(--muted); flex: none; }
+.fun-search { min-height: 2.6rem; border-radius: 1.3rem; padding: .45rem 1rem; }
+.gif-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 .6rem .4rem; }
+.gif-cols { display: flex; gap: .4rem; align-items: flex-start; }
+.gif-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .4rem; }
+.gif-tile { display: block; width: 100%; padding: 0; border: 0; border-radius: .6rem; overflow: hidden; background: var(--raise); cursor: pointer;
+  transition: transform .15s var(--ease-out); }
+.gif-tile:active { transform: scale(.95); }
+.gif-tile img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s ease-out; }
+.gif-tile.in img { opacity: 1; }
+.gif-tile.broken { display: none; }
+.gif-tile.skel { cursor: default; animation: skel 1.1s ease-in-out infinite alternate; }
+@keyframes skel { to { opacity: .45; } }
+.gif-more { height: 1px; }
+.giphy-credit { text-align: center; font-size: .8125rem; font-weight: 600; color: var(--muted); margin: .5rem 0 .15rem; letter-spacing: .02em; }
+.fun-status { display: flex; flex-direction: column; align-items: center; gap: .5rem; }
+.fun-note { color: var(--muted); text-align: center; margin: 1rem .5rem .25rem; }
+
+/* in the chat */
+.msg.in.sticker-msg, .msg.out.sticker-msg { background: transparent; padding: 0; }
+.sticker-img { width: 9.5rem; height: 9.5rem; display: block; -webkit-user-drag: none; }
+.msg.sticker-msg .msg-time { align-self: flex-end; padding: .1rem .55rem; border-radius: 1rem; background: rgba(13, 19, 16, .72); }
+.msg.gif-msg { padding: .3rem .3rem .45rem; }
+.msg.gif-msg .msg-time { padding: 0 .45rem; }
+.gif-box { position: relative; width: min(16rem, 68vw); max-height: 22rem; border-radius: .8rem; overflow: hidden; background: rgba(0, 0, 0, .25); cursor: pointer; }
+.gif-media { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s ease-out; }
+.gif-media.in { opacity: 1; }
+.gif-badge { position: absolute; left: .45rem; bottom: .45rem; font-size: .8125rem; font-weight: 800; letter-spacing: .06em; padding: 0 .4rem;
+  border-radius: .35rem; background: rgba(0, 0, 0, .55); color: #fff; pointer-events: none; }
+.gif-play { position: absolute; inset: 0; margin: auto; width: 3rem; height: 3rem; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff;
+  display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.gif-box.gif-gone { min-height: 6rem; }

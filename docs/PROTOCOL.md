@@ -87,6 +87,8 @@ Message plaintext is UTF-8 JSON, one of (unknown `t` values are shown as "not su
 {"t":"media", "body"?:"caption", "items":[att, ...]}                          1 to 10 photos/videos, see 4.1
 {"t":"code",  "lang":"python", "body":"..."}                                  a code snippet
 {"t":"voice", "item": att + {dur, peaks:[0..31, ...]}}                         a voice message, see 4.4
+{"t":"sticker", "id":"thank-you"}                                              a built-in sticker, see 4.6
+{"t":"gif", "item": att (mime video/mp4) + {w,h}, "title":"..."}                a GIF, see 4.6
 ```
 
 **Editing** (text and code only, by their sender, within 48 hours): the sender encrypts the new payload exactly like
@@ -175,6 +177,24 @@ Recorded in the browser (MediaRecorder: Opus in WebM or Ogg, AAC in MP4 on Safar
 
 The server cannot read messages, so it cannot search them: the browser loads the conversation's history, opens it
 and searches the text (messages, captions, code, link titles) itself.
+
+### 4.6 GIFs and stickers
+
+Off until the person turns them on in Settings (a per-device preference). **Stickers** ship with the app
+(`/stickers/<id>.svg`, listed in `/stickers/index.json`): a message names one, nothing is uploaded or fetched from
+outside. **GIFs** come from GIPHY, through the server, and only when `COMMU_GIPHY_KEY` is set (`/api/state` says
+`gifs:true`):
+
+| Route | | |
+|---|---|---|
+| `GET /api/gifs?q=&offset=` | | `200 {gifs:[{id,w,h,title}], next}`: trending when `q` is empty. `503 gifs_busy` when the hourly GIPHY budget is spent, `404 gifs_off` |
+| `GET /api/gifs/{id}/preview` | | the small animated WebP shown in the picker |
+| `GET /api/gifs/{id}/video` | | the MP4 the sender locks and sends as an attachment (4.1) |
+
+The server keeps under GIPHY's hourly limit (results cached: trending 30 min, a search 6 h) and only fetches from
+GIPHY's media hosts, for ids it listed. GIPHY sees the search words and which GIFs are loaded, never which member
+asked; the server sees the searches and the GIF a member picks. The friend's device never contacts GIPHY: it receives
+the GIF as an ordinary locked attachment.
 
 ## 5. Calls
 

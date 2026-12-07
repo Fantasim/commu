@@ -1,6 +1,7 @@
 // Application state, decryption, live updates. Plaintext lives only in memory here.
 import * as C from './crypto.js';
 import { get, post, put, del, plainError } from './api.js';
+import { fetchGifVideo } from './fun.js';
 import * as socket from './ws.js';
 import { toast } from './ui.js';
 import { play } from './sounds.js';
@@ -101,6 +102,15 @@ export function readPayload(obj) {
     return { type: 'media', text: str(obj.body, 4000), items };
   }
   if (obj.t === 'code') return { type: 'code', text: str(obj.body, 40000), lang: str(obj.lang, 20) };
+  if (obj.t === 'sticker') {
+    const id = typeof obj.id === 'string' && /^[a-z0-9-]{1,40}$/.test(obj.id) ? obj.id : '';
+    return id ? { type: 'sticker', text: '', sticker: id } : { type: 'unknown', text: '' };
+  }
+  if (obj.t === 'gif' && obj.item) {
+    const item = cleanRef(obj.item);
+    if (!item || item.mime !== 'video/mp4') return { type: 'unknown', text: '' };
+    return { type: 'gif', text: '', item, title: str(obj.title, 80) };
+  }
   if (obj.t === 'voice' && obj.item) {
     const item = cleanRef(obj.item);
     if (!item || !/^audio\/(webm|ogg|mp4)$/.test(item.mime)) return { type: 'unknown', text: '' };
@@ -137,6 +147,8 @@ export function previewOf(m) {
   let what = (m.text || '').replace(/\s+/g, ' ').trim();
   if (m.type === 'media') what = mediaWords(m.items || []) + (what ? ': ' + what : '');
   else if (m.type === 'code') what = 'Code' + (m.lang ? ' (' + m.lang + ')' : '');
+  else if (m.type === 'sticker') what = 'Sticker';
+  else if (m.type === 'gif') what = 'GIF';
   else if (m.type === 'voice') what = 'Voice message' + (m.item && m.item.dur ? ' ' + Math.floor(m.item.dur / 60) + ':' + String(m.item.dur % 60).padStart(2, '0') : '');
   else if (m.type === 'unknown') what = 'A message this app cannot show yet';
   return who + what.slice(0, 80);
@@ -299,6 +311,13 @@ async function buildPayload(convId, draft, tmp, update) {
     return ref;
   };
   if (draft.kind === 'code') return { obj: { t: 'code', lang: draft.lang || 'plaintext', body: draft.text }, att };
+  if (draft.kind === 'sticker') return { obj: { t: 'sticker', id: draft.id }, att };
+  if (draft.kind === 'gif') {
+    const ref = await up(await fetchGifVideo(draft.gifId), 'Sending...', 0, 1);
+    const obj = { t: 'gif', item: { id: ref.id, key: ref.key, mime: 'video/mp4', size: ref.size, w: draft.w, h: draft.h } };
+    if (draft.title) obj.title = draft.title;
+    return { obj, att };
+  }
   if (draft.kind === 'voice') {
     const ref = await up(draft.blob, 'Sending...', 0, 1);
     return { obj: { t: 'voice', item: { id: ref.id, key: ref.key, mime: draft.mime, size: ref.size, dur: draft.dur, peaks: draft.peaks } }, att };
@@ -363,6 +382,8 @@ export async function sendDraft(convId, draft, retryOf) {
   const shown = draft.kind === 'media'
     ? { type: 'media', items: [], count: draft.files.length, text: draft.text || '' }
     : draft.kind === 'voice' ? { type: 'voice', text: '', sending: true, item: { dur: draft.dur, peaks: draft.peaks } }
+      : draft.kind === 'sticker' ? { type: 'sticker', text: '', sticker: draft.id }
+      : draft.kind === 'gif' ? { type: 'gif', text: '', item: { w: draft.w, h: draft.h }, localUrl: draft.previewUrl || '' }
       : draft.kind === 'code' ? { type: 'code', lang: draft.lang, text: draft.text } : { type: 'text', text: draft.text };
   const tmp = { id: 'tmp' + (++tmpSeq), sender: S.me.username, kind: 'msg', at: Date.now(), pending: true, draft, ...shown };
   r.pending.push(tmp);

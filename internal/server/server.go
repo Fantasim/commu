@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"commu/internal/config"
+	"commu/internal/gifs"
 	"commu/internal/preview"
 	"commu/internal/push"
 	"commu/internal/store"
@@ -35,6 +36,8 @@ type Server struct {
 	static  fs.FS
 	askLim  *limiter
 	prevLim *limiter
+	gifLim  *limiter
+	gifs    *gifs.Client
 	preview *preview.Fetcher
 
 	// Version of the running build, given to pages so an open app can tell it is out of date and reload.
@@ -51,6 +54,8 @@ func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Se
 		cfg: cfg, st: st, hub: NewHub(), log: log, static: static,
 		askLim:  newLimiter(30, time.Hour),
 		prevLim: newLimiter(60, time.Hour),
+		gifLim:  newLimiter(600, time.Hour),
+		gifs:    gifs.New(cfg.GiphyKey),
 		preview: preview.New(),
 
 		validEndpoint: push.ValidEndpoint,
@@ -99,6 +104,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/attachments/{id}", s.authed(s.handleAttachment))
 	mux.HandleFunc("GET /api/preview", s.authed(s.handlePreview))
 	mux.HandleFunc("POST /api/me/password", s.authed(s.handleChangePassword))
+	mux.HandleFunc("GET /api/gifs", s.authed(s.handleGifs))
+	mux.HandleFunc("GET /api/gifs/{gid}/preview", s.authed(s.handleGifMedia))
+	mux.HandleFunc("GET /api/gifs/{gid}/video", s.authed(s.handleGifMedia))
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{mid}", s.authed(s.handleEdit))
 	mux.HandleFunc("POST /api/me/avatar", s.authed(s.handleAvatarSet))
 	mux.HandleFunc("DELETE /api/me/avatar", s.authed(s.handleAvatarClear))
@@ -147,9 +155,17 @@ func (s *Server) headers(next http.Handler) http.Handler {
 	}
 	csp := "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
 		"connect-src 'self' " + ws + "; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	// The sticker pictures carry their own small stylesheet (the gentle motion). They are static SVG with no script
+	// and no outside reference; this policy lets their inline style apply and nothing else (Safari applies the
+	// picture's own CSP header inside it).
+	const stickerCSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; frame-ancestors 'self'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", csp)
+		if strings.HasPrefix(r.URL.Path, "/stickers/") && strings.HasSuffix(r.URL.Path, ".svg") {
+			h.Set("Content-Security-Policy", stickerCSP)
+		} else {
+			h.Set("Content-Security-Policy", csp)
+		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()")

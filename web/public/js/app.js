@@ -176,6 +176,7 @@ async function boot() {
   let st;
   try { st = await get('/api/state'); } catch (e) { showOffline(e); return; }
   setLoadedVersion(st.version);
+  S.gifsServer = !!st.gifs; // GIF search is set up on this server (PROTOCOL.md 4.6)
   if (device) {
     const id = st.user ? await loadIdentity() : null;
     if (id && id.username === st.user.username && id.priv) toast('This device is already signed in as ' + st.user.username + '.');

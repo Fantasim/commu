@@ -25,6 +25,8 @@ const PLAIN = {
   not_found: 'That could not be found any more.',
   too_large: 'That message is too long.',
   bad_request: 'Something was missing. Please check and try again.',
+  gifs_down: 'GIFs cannot be loaded right now. Please try again in a moment.',
+  gifs_busy: 'GIFs are resting. Try again in a few minutes.',
   network: 'Cannot reach the server. Check your connection and try again.',
   server: 'The server had a problem. Please try again in a moment.',
   unauthorized: 'Your session ended. Please sign in again.'

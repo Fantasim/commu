@@ -11,7 +11,7 @@ import { openAddDevice } from './adddevice.js';
 import { notificationSection } from './notifyui.js';
 import { myAvatar, setMyAvatar, clearMyAvatar } from '../profile.js';
 import { on } from '../store.js';
-import { SIZES, getTextSize, setTextSize, getSounds, setSounds } from '../prefs.js';
+import { SIZES, getTextSize, setTextSize, getSounds, setSounds, getGifs, setGifs } from '../prefs.js';
 import { play } from '../sounds.js';
 
 const sessionDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
@@ -128,6 +128,26 @@ export function createSettings({ onLock, onSignOut }) {
     }
   }
   renderSounds();
+
+  /* GIFs and stickers: off until turned on */
+  const funGroup = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'GIFs and stickers' });
+  function renderFun() {
+    clear(funGroup);
+    for (const opt of [{ on: true, label: 'On' }, { on: false, label: 'Off' }]) {
+      const sel = getGifs() === opt.on;
+      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(sel), class: 'seg-btn' + (sel ? ' on' : '') },
+        h('span', { class: 'seg-big' }, opt.label));
+      b.addEventListener('click', () => {
+        setGifs(opt.on);
+        renderFun();
+      });
+      funGroup.append(b);
+    }
+  }
+  renderFun();
+  const funHelp = 'Stickers come with Commu: nothing is fetched from outside. ' + (S.gifsServer
+    ? 'GIFs come from GIPHY, through the Commu server: GIPHY sees the words you search, never who you are. The GIF you pick is locked and sent like a photo, so your friend\'s phone never contacts GIPHY.'
+    : 'GIF search is not set up on this server, so only stickers are offered.');
   const tryBtn = h('button', { type: 'button', class: 'btn btn-ghost small' }, icon('sound', 18), 'Play the sounds');
   tryBtn.addEventListener('click', () => {
     ['sent', 'delivered', 'read', 'received', 'connected'].forEach((n, i) => setTimeout(() => play(n, { force: true }), i * 900));
@@ -195,6 +215,9 @@ export function createSettings({ onLock, onSignOut }) {
         h('div', { class: 'card-sub' }, labelWithHelp('Seen by the people you chat with',
           'Your picture is locked like your photos: only the people you have a conversation with can see it, not the server. It is made square and small before it is sent.', 'About your picture')),
         picBox),
+      section('GIFs and stickers',
+        h('div', { class: 'card-sub' }, labelWithHelp('Adds a smiley button next to the message box', funHelp, 'About GIFs and stickers')),
+        h('p', { class: 'muted' }, 'Saved on this device.'), funGroup),
       section('Notifications', notificationSection()),
       section('Sounds', h('p', { class: 'muted' }, 'A short sound when you send a message, when it arrives and is read, when a message comes in, and when a new chat starts. Saved on this device.'),
         soundGroup, h('div', null, tryBtn)),

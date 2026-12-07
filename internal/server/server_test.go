@@ -427,3 +427,21 @@ func TestMemberInviteStartsTheConversationAtOnce(t *testing.T) {
 		t.Fatalf("an operator invite starts no conversation: %s", rb)
 	}
 }
+
+func TestStickersGetTheirOwnPolicy(t *testing.T) {
+	e := newEnv(t)
+	resp, err := http.Get(e.ts.URL + "/stickers/hello.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	csp := resp.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "script-src 'none'") {
+		t.Fatalf("sticker policy: %q", csp)
+	}
+	resp2, _ := http.Get(e.ts.URL + "/")
+	resp2.Body.Close()
+	if strings.Contains(resp2.Header.Get("Content-Security-Policy"), "unsafe-inline") {
+		t.Fatal("the app itself never allows inline style")
+	}
+}

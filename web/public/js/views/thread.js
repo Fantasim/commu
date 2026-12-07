@@ -4,6 +4,8 @@ import { h, icon, avatar, clear, append, fmtTime, dayKey, dayLabel } from '../do
 import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf, isTyping, sendTyping, canEdit, editMessage } from '../store.js';
 import { canRecord, startRecording, fmt as fmtDur } from '../voice.js';
 import { copyText } from '../dom.js';
+import { createFunPanel } from './funpicker.js';
+import { getGifs } from '../prefs.js';
 import { help, menu, confirmDialog, toast, openDialog } from '../ui.js';
 import { get, plainError } from '../api.js';
 import { messageContent, progressLine, firstUrl, codeBlock } from './content.js';
@@ -71,7 +73,8 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
   function bubble(m, lastMine) {
     const mine = m.sender === S.me.username;
     const wide = m.type === 'code' || m.type === 'media' || /```/.test(m.text || '') || !!m.preview;
-    const cls = 'msg ' + (mine ? 'out' : 'in') + (m.failed ? ' failed' : '') + (m.pending ? ' pending' : '') + (wide ? ' wide' : '') + (m.type === 'media' && !m.pending && !m.failed ? ' has-media' : '');
+    const cls = 'msg ' + (mine ? 'out' : 'in') + (m.failed ? ' failed' : '') + (m.pending ? ' pending' : '') + (wide ? ' wide' : '') + (m.type === 'media' && !m.pending && !m.failed ? ' has-media' : '')
+      + (m.type === 'sticker' ? ' sticker-msg' : '') + (m.type === 'gif' ? ' gif-msg' : '');
     const stored = mine && !m.failed && !m.pending && typeof m.id === 'number';
     let status = null;
     if (m.pending) {
@@ -320,6 +323,8 @@ export function createComposer(convId, { compact = false } = {}) {
   const plusWrap = h('span', { class: 'composer-plus-wrap' }, plus);
   const expand = h('button', { type: 'button', class: 'composer-expand', 'aria-label': 'Show more buttons', tabindex: '-1' }, icon('chevron', 18));
   let keepPlus = false;
+  // On a phone, Enter is a new line (like Telegram and WhatsApp) and the round button sends; on a computer Enter sends.
+  const touchFirst = window.matchMedia && matchMedia('(pointer: coarse)').matches;
 
   // Voice messages: when the box is empty the round button is a microphone.
   const voiceOk = canRecord();
@@ -335,9 +340,15 @@ export function createComposer(convId, { compact = false } = {}) {
   let editing = null;
   const editBox = h('div', { class: 'edit-strip', hidden: true });
 
+  // GIFs and stickers (only when turned on in Settings): a smiley inside the message box opens the panel.
+  const funBtn = h('button', { type: 'button', class: 'composer-fun', 'aria-label': 'GIFs and stickers', 'aria-expanded': 'false', title: 'GIFs and stickers', hidden: compact || !getGifs() }, icon('sticker', 22));
+  const field = h('div', { class: 'composer-field' }, area, funBtn);
+  let fun = null;
+
   const form = h('form', { class: 'composer empty' + (compact ? ' compact' : '') + (voiceOk ? ' can-voice' : '') },
     h('div', { class: 'composer-extras' }, editBox, tray, previewBox),
-    plusWrap, expand, area, sendBtn, micBtn, recBar, picker);
+    plusWrap, expand, field, sendBtn, micBtn, recBar, picker);
+  form.classList.toggle('has-fun', !funBtn.hidden);
   function syncState() {
     const hasText = !!area.value.trim();
     form.classList.toggle('typing', !keepPlus && (document.activeElement === area || hasText || !!editing));
@@ -350,6 +361,7 @@ export function createComposer(convId, { compact = false } = {}) {
   let levels = [];
   async function startRec() {
     if (recording) return;
+    setFun(false);
     levels = [];
     recBars.forEach((b) => { b.style.transform = 'scaleY(.15)'; });
     recTime.textContent = '0:00';
@@ -385,10 +397,14 @@ export function createComposer(convId, { compact = false } = {}) {
   micBtn.addEventListener('click', startRec);
   recCancel.addEventListener('click', () => finishRec(false));
   recSend.addEventListener('click', () => finishRec(true));
-  form.cleanup = () => { if (recording) { recording.cancel(); recording = null; } };
+  form.cleanup = () => {
+    if (recording) { recording.cancel(); recording = null; }
+    window.removeEventListener('commu:gifs', onPref);
+  };
 
   /* editing */
   function startEdit(m) {
+    setFun(false);
     if (m.type === 'code') { openCodeDialog(convId, '', { editing: m }); return; }
     files = [];
     renderTray();
@@ -413,6 +429,33 @@ export function createComposer(convId, { compact = false } = {}) {
     syncState();
   }
   form.startEdit = startEdit;
+
+  /* the GIFs and stickers panel */
+  function setFun(on, { keyboard = false } = {}) {
+    if (on && !fun) { fun = createFunPanel(convId); fun.closeBtn.addEventListener('click', () => setFun(false)); form.prepend(fun.el); }
+    if (!fun) return;
+    fun.setOpen(on);
+    form.classList.toggle('fun-open', on);
+    funBtn.setAttribute('aria-expanded', String(on));
+    funBtn.replaceChildren(icon(on && touchFirst ? 'keyboard' : 'sticker', 22));
+    funBtn.setAttribute('aria-label', on && touchFirst ? 'Back to the keyboard' : 'GIFs and stickers');
+    if (on && touchFirst && document.activeElement === area) area.blur(); // the panel takes the keyboard's place
+    if (!on && keyboard) area.focus();
+  }
+  funBtn.addEventListener('pointerdown', (e) => { if (document.activeElement === area && !touchFirst) e.preventDefault(); });
+  funBtn.addEventListener('click', () => {
+    const open = !!(fun && fun.open);
+    if (open) setFun(false, { keyboard: touchFirst });
+    else setFun(true);
+  });
+  area.addEventListener('focus', () => { if (fun && fun.open && touchFirst) setFun(false); }); // keyboard and panel never both
+  form.addEventListener('keydown', (e) => { if (e.key === 'Escape' && fun && fun.open) { e.preventDefault(); setFun(false, { keyboard: true }); } });
+  const onPref = (e) => {
+    funBtn.hidden = compact || !e.detail;
+    form.classList.toggle('has-fun', !funBtn.hidden);
+    if (funBtn.hidden) setFun(false);
+  };
+  window.addEventListener('commu:gifs', onPref);
   expand.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the keyboard open
   // Tapping Send must not take the focus from the message box: on a phone that would close the keyboard.
   // So the press keeps the focus where it is, and the send happens when the finger lifts. (Safari drops the click
@@ -535,7 +578,6 @@ export function createComposer(convId, { compact = false } = {}) {
   });
   // On a phone, Enter is a new line (like Telegram and WhatsApp) and the round button sends; on a computer Enter sends
   // and Shift+Enter is a new line.
-  const touchFirst = window.matchMedia && matchMedia('(pointer: coarse)').matches;
   if (touchFirst) area.setAttribute('enterkeyhint', 'enter');
   area.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touchFirst) { e.preventDefault(); form.requestSubmit(); }

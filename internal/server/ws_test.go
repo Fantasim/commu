@@ -157,7 +157,10 @@ func TestTypingIsRelayedToThePeerOnly(t *testing.T) {
 	c := e.register("carol", e.operatorInvite())
 	conv := befriend(t, a, b)
 	wa, wb, wc := a.dial(t), b.dial(t), c.dial(t)
-	_ = wa
+	// A socket joins the hub just after its handshake: once alice sees bobby online, both are registered.
+	if ev := readUntil(t, wa, "presence"); ev["username"] != "bobby" {
+		t.Fatalf("presence: %v", ev)
+	}
 	send(t, wa, map[string]any{"t": "typing", "conv": conv})
 	ev := readUntil(t, wb, "typing")
 	if ev["from"] != "alice" || ev["conv"] != conv || ev["stop"] != nil {
