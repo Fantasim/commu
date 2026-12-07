@@ -162,6 +162,9 @@ messages have empty `iv`/`ct`).
 Needs both cookies; the `Origin` must match the host. Text frames, JSON `{ "t": type, ... }`. The server sends
 a ping every 25 s; clients reconnect with back-off and refetch conversations.
 
+Events about a conversation (`msg`, `clear`) are delivered to **both people and to every socket of the sender**
+(other tabs and devices included, the sending tab too), so clients must dedupe by message `id`.
+
 Server to client:
 
 | `t` | Fields |
@@ -180,6 +183,9 @@ Client to server: `call.invite {conv,cid,video}`, `call.accept {conv,cid}`, `cal
 `call.end {conv,cid}`, `call.signal {conv,cid,env}`. The server relays each to the other member of `conv`
 (adding `from`) and to nobody else; if the peer is offline it answers the sender with `call.end` (`reason:"offline"`).
 Messages are sent over REST, not the socket, so they are stored before they are delivered.
+`call.accept`, `call.decline` and `call.end` are also echoed to the sender's other sockets so a second device stops
+ringing. `call.end` may carry `reason:"offline"` (sent by the server to the caller when the peer has no open socket).
+Clients are limited to about 300 socket messages per 10 seconds.
 
 ## 8. What the server enforces
 

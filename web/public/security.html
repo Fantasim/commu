@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0D1310">
+<title>How Commu keeps your chats private</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script src="/js/textsize.js"></script>
+</head>
+<body>
+<div class="doc">
+<main class="doc-inner">
+
+  <header class="stack-lg">
+    <a class="back" href="/">Back to Commu</a>
+    <h1>How Commu keeps your chats private</h1>
+    <p class="lead">No jargon. Three locks, what each one does, and what we cannot promise.</p>
+  </header>
+
+  <section class="hero" aria-labelledby="one">
+    <span class="eyebrow" id="one">The one-sentence version</span>
+    <p>The server is a post office. It carries sealed parcels, but it has no key to open them.</p>
+  </section>
+
+  <section aria-labelledby="flow">
+    <h2 id="flow">What happens when you send a message</h2>
+    <div class="flow">
+      <div class="box">
+        <span class="eyebrow">1 · Your phone or browser</span>
+        <h3>You lock the message</h3>
+        <p>Before it leaves your device, it is locked with a key that only you and your friend can make.</p>
+      </div>
+      <svg class="arrow" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      <div class="box dashed">
+        <span class="eyebrow">2 · The Commu server</span>
+        <h3>It carries a locked envelope</h3>
+        <p>It stores and delivers it, but it holds no key. To the server, the message is scrambled noise.</p>
+      </div>
+      <svg class="arrow" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      <div class="box">
+        <span class="eyebrow">3 · Your friend's device</span>
+        <h3>They unlock it</h3>
+        <p>Their own key opens the envelope, and the words appear on their screen. Nobody in between could read it.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="locks">
+    <h2 id="locks">The three locks</h2>
+    <div class="grid">
+      <div class="box">
+        <span class="num" aria-hidden="true">1</span>
+        <h3>The front door</h3>
+        <p>A shared password, like a gate code for a building. It keeps strangers and bots away from the site. It is <strong>not</strong> what protects your messages, and everyone you invite knows it.</p>
+      </div>
+      <div class="box">
+        <span class="num" aria-hidden="true">2</span>
+        <h3>Your personal key</h3>
+        <p>When you create your account, your device makes a secret key and locks it with your passphrase. The locked copy is kept on the server, so the same passphrase signs you in on any phone or computer. The server never sees the passphrase or the unlocked key, and nobody can reset it for you.</p>
+      </div>
+      <div class="box">
+        <span class="num" aria-hidden="true">3</span>
+        <h3>The sealed envelope</h3>
+        <p>Every message, and every call, is locked with a key shared only by the two people in that conversation. This lock is what makes it private, even from the server.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="see">
+    <h2 id="see">What the server can and cannot see</h2>
+    <div class="grid">
+      <div class="box see">
+        <h3>It can see</h3>
+        <ul>
+          <li>That an account exists, and its username</li>
+          <li>Who is chatting with whom</li>
+          <li>When messages are sent, and roughly how big they are</li>
+          <li>When someone is online or in a call</li>
+        </ul>
+      </div>
+      <div class="box nosee">
+        <h3>It cannot see</h3>
+        <ul>
+          <li>What any message says</li>
+          <li>What is said or shown in a call</li>
+          <li>Your passphrase or your unlocked secret key</li>
+          <li>Your recovery key</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="more">
+    <h2 id="more">Calls, trust and deleting</h2>
+    <div class="grid">
+      <div class="box">
+        <h3>How calls stay private</h3>
+        <p>The server only introduces the two of you, like swapping phone numbers. Voice and video then flow straight between your devices. If a strict network blocks that, the server passes the stream along, still locked, like a courier who cannot open the parcel. The chat next to a call is the same sealed conversation.</p>
+      </div>
+      <div class="box">
+        <h3>Is it really your friend?</h3>
+        <p>Each chat has a safety number, and each call has a four-word code. Compare them once, in person or by voice. If they match, nobody swapped keys in the middle. It is a secret handshake you only need to do once per friend.</p>
+      </div>
+      <div class="box">
+        <h3>Deleting</h3>
+        <p>Either person can erase a conversation for both. The locked copies are removed from the server and from both devices.</p>
+      </div>
+      <div class="box">
+        <h3>New phone, or a forgotten passphrase</h3>
+        <p>On a new device, sign in with your name and passphrase: your history comes with you, because it is kept on the server in locked form. If you forget your passphrase, the recovery key you were shown when you made your account lets you choose a new one, and your old messages stay readable. Lose the passphrase <em>and</em> the recovery key, and the history stays locked for good.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="limits">
+    <div class="box limits">
+      <h2 id="limits">What we cannot promise</h2>
+      <ul>
+        <li><strong>You trust the website's code.</strong> Commu runs in the browser, so the server hands you its code each time. Someone who controls the server could, in theory, change that code. That is acceptable for a private server run by a friend, and a signed app would be stronger.</li>
+        <li><strong>Old messages are not protected against a stolen key.</strong> To let you recover your history, your key stays the same over time. If someone ever got hold of your unlocked key, they could read what you wrote in the past, not only what you write next.</li>
+        <li><strong>Lose your passphrase and your recovery key, lose your history.</strong> Nobody can reset it. That is the price of nobody else being able to open it.</li>
+        <li><strong>Deleting cannot undo a screenshot,</strong> or a friend who copied the text.</li>
+        <li><strong>A stolen, unlocked phone is an open book.</strong> Lock your device, and use "Lock now" in Commu when you hand it to someone.</li>
+        <li><strong>Invites widen the circle.</strong> Any member can invite a friend, so only invite people you would trust with the access password.</li>
+      </ul>
+    </div>
+  </section>
+
+  <a class="back" href="/">Back to Commu</a>
+</main>
+</div>
+</body>
+</html>

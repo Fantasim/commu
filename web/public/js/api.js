@@ -1,0 +1,70 @@
+// Thin fetch wrapper: adds the CSRF header, turns server error codes into plain words.
+export class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message || code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const PLAIN = {
+  bad_password: 'That password is not right.',
+  slow_down: 'Too many tries. Please wait a few minutes, then try again.',
+  bad_login: 'The name or passphrase is not right.',
+  bad_invite: 'That invite code is not valid, or it has run out.',
+  name_taken: 'That name is already taken. Please pick another one.',
+  invite_limit: 'You already have 3 open invites. Cancel one first.',
+  no_such_user: 'Nobody has that exact name. Check the spelling.',
+  already_connected: 'You are already connected with this person.',
+  already_requested: 'A request is already waiting for this person.',
+  self: 'That is your own name.',
+  bad_link: 'This link does not work any more. Ask for a new one.',
+  not_found: 'That could not be found any more.',
+  too_large: 'That message is too long.',
+  bad_request: 'Something was missing. Please check and try again.',
+  network: 'Cannot reach the server. Check your connection and try again.',
+  server: 'The server had a problem. Please try again in a moment.',
+  unauthorized: 'Your session ended. Please sign in again.'
+};
+
+export function plainError(err) {
+  if (err instanceof ApiError) return PLAIN[err.code] || (err.status >= 500 ? PLAIN.server : err.message || PLAIN.server);
+  if (err && err.message === 'bad_recovery_key') return 'That recovery key does not look right. It has 32 letters and numbers.';
+  if (err && (err.name === 'OperationError' || err.message === 'bad_wrap')) return 'That did not unlock your key. Check the passphrase.';
+  return 'Something went wrong. Please try again.';
+}
+
+let unauthorizedHook = null;
+export function onUnauthorized(fn) { unauthorizedHook = fn; }
+
+// Routes where a 401 is an answer, not a lost session.
+const OPEN_ROUTES = /^\/api\/(gate|login|register|kdf|recover|state)/;
+
+export async function api(method, path, body) {
+  const headers = { 'X-Commu': '1' };
+  const init = { method, headers, credentials: 'same-origin' };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch (e) {
+    throw new ApiError(0, 'network', PLAIN.network);
+  }
+  let data = null;
+  const text = await res.text(); // always consume the body, even for 204
+  if (res.status === 204) return null;
+  if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
+  if (!res.ok) {
+    const code = (data && data.error) || (res.status === 401 ? 'unauthorized' : res.status === 404 ? 'not_found' : res.status === 429 ? 'slow_down' : 'server');
+    if (res.status === 401 && !OPEN_ROUTES.test(path) && unauthorizedHook) unauthorizedHook();
+    throw new ApiError(res.status, code, data && data.message);
+  }
+  return data;
+}
+
+export const get = (p) => api('GET', p);
+export const post = (p, b) => api('POST', p, b === undefined ? {} : b);
+export const del = (p) => api('DELETE', p);
