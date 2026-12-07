@@ -224,7 +224,8 @@ details.more[open] summary { margin-bottom: .5rem; }
 
 /* ---------- add a device (QR code) ---------- */
 .qr-box { display: flex; justify-content: center; }
-.qr { width: min(17rem, 70vw); height: auto; border-radius: .75rem; background: #fff; }
+.qr { /* an explicit square: some Safari versions give an inline SVG with height:auto a 150px default height */
+  width: min(17rem, 70vw, 42vh); height: min(17rem, 70vw, 42vh); flex: none; border-radius: .75rem; background: #fff; }
 .plain-steps { margin: 0; padding-left: 1.5rem; display: grid; gap: .35rem; font-size: 1.0625rem; }
 .warn-line { display: flex; gap: .5rem; align-items: flex-start; margin: 0; padding: .6rem .8rem; border-radius: .65rem;
   background: var(--amber-bg); color: var(--amber); }
@@ -391,7 +392,14 @@ button.chip { min-height: 2.75rem; cursor: pointer; }
 .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem .25rem; }
 .dlg-head h2 { margin: 0; font-size: 1.35rem; }
 .dlg-desc { margin: 0; padding: 0 1.25rem; }
-.dlg-body { flex: 1; min-height: 0; overflow-y: auto; padding: .75rem 1.25rem 1.25rem; }
+.dlg-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: .75rem 1.25rem 1.25rem;
+  /* scroll shadows: a soft edge appears at the top/bottom only when there is more to scroll (works in Safari too) */
+  background:
+    linear-gradient(var(--surface) 30%, rgba(20, 27, 23, 0)) top / 100% 2.5rem no-repeat local,
+    linear-gradient(rgba(20, 27, 23, 0), var(--surface) 70%) bottom / 100% 2.5rem no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, .55), transparent) top / 100% .9rem no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, .55), transparent) bottom / 100% .9rem no-repeat scroll;
+  background-color: var(--surface); }
 .dlg-body p { margin: 0; }
 .dlg-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .75rem; padding: .85rem 1.25rem 1.25rem; border-top: 1px solid var(--border); }
 
@@ -484,6 +492,14 @@ body.in-call { overflow: hidden; }
 
 /* ---------- narrow screens: list and thread are separate screens ---------- */
 @media (max-width: 47.5rem) {
+  /* On a phone a dialog is a sheet from the bottom, as tall as the screen allows; its buttons stay in view. */
+  dialog.dlg { width: 100vw; max-width: 100vw; max-height: 94vh; max-height: 94dvh; margin: auto 0 0; border-radius: 1.1rem 1.1rem 0 0;
+    border-left: 0; border-right: 0; border-bottom: 0; }
+  .dlg-wide { width: 100vw; }
+  .dlg-head { padding: .9rem 1rem .2rem; }
+  .dlg-body { padding: .6rem 1rem 1rem; }
+  .dlg-foot { padding: .7rem 1rem; padding-bottom: max(.9rem, env(safe-area-inset-bottom)); }
+  .dlg-foot .btn { flex: 1 1 auto; }
   .only-narrow { display: block; }
   .only-wide { display: none; }
   .app { grid-template-columns: minmax(0, 1fr); }

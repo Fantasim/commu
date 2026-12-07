@@ -105,8 +105,7 @@ export function openAddDevice({ onLinked } = {}) {
         h('li', null, 'Point it at the square above.'),
         h('li', null, 'Tap the link that appears.')),
       h('p', { class: 'warn-line' }, icon('shieldAlert', 18), h('span', null, 'Only scan it with your own device. This code opens your account.')),
-      life,
-      h('button', { type: 'button', class: 'btn btn-ghost btn-big', onclick: () => dlg.close() }, 'Cancel'));
+      life);
     timer = setInterval(() => {
       if (Date.now() >= l.expiresAt) {
         stopTimer();
@@ -121,6 +120,7 @@ export function openAddDevice({ onLinked } = {}) {
 
   const dlg = openDialog({
     title: 'Add a phone or tablet', content: body,
+    actions: [{ label: 'Close', kind: 'ghost', onClick: (close) => close() }], // always in view, even on a short phone screen
     onClose: () => { stopTimer(); cancelLink(); off(); }
   });
   askPassword();
