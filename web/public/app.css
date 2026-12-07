@@ -358,7 +358,7 @@ button.chip { min-height: 2.75rem; cursor: pointer; }
 .composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; padding: .75rem 1rem; border-top: 1px solid var(--border); background: var(--surface-2); }
 .composer-extras { flex: 1 0 100%; display: flex; flex-direction: column; gap: .5rem; }
 .composer-extras:has(> .tray[hidden]):has(> .compose-preview[hidden]) { display: none; }
-.composer-plus { min-width: 3rem; min-height: 3rem; border: 1px solid var(--border-strong); border-radius: .75rem; }
+.btn.composer-plus { min-width: 3rem; min-height: 3rem; border: 1px solid var(--border-strong); border-radius: .75rem; color: var(--text); }
 .composer.compact { padding: .6rem; }
 .composer-input { flex: 1; min-width: 0; min-height: 3rem; max-height: 10rem; line-height: 1.4; }
 .composer-send { min-height: 3rem; }
@@ -595,3 +595,8 @@ body.in-call { overflow: hidden; }
 .gallery { display: flex; flex-direction: column; gap: .75rem; }
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .35rem; }
 .gallery-grid .media-tile { aspect-ratio: 1; }
+
+.jump-new { position: sticky; bottom: .5rem; align-self: center; z-index: 2; display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem;
+  padding: 0 1.1rem; border: 0; border-radius: 2rem; background: var(--mint); color: var(--ink); font: inherit; font-weight: 600;
+  box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .45); cursor: pointer; flex: none; }
+.jump-new[hidden] { display: none; }

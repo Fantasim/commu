@@ -22,7 +22,15 @@ const tooLong = (text) => new TextEncoder().encode(text).length > MAX_BYTES;
 export function createMessageList(convId, { compact = false } = {}) {
   const el = h('div', { class: 'msgs' + (compact ? ' compact' : ''), role: 'log', 'aria-live': 'polite', 'aria-label': 'Messages', tabindex: '0' });
   let stick = true;
-  el.addEventListener('scroll', () => { stick = el.scrollHeight - el.scrollTop - el.clientHeight < 96; });
+  // When the person has scrolled up, a new message does not yank the view: a button says it is there.
+  const jump = h('button', { type: 'button', class: 'jump-new', hidden: true }, icon('chevronDown', 18), h('span', null, 'New message'));
+  jump.addEventListener('click', () => { el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); jump.hidden = true; });
+  el.addEventListener('scroll', () => {
+    stick = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+    if (stick) jump.hidden = true;
+  });
+  // Pictures arrive after the bubble is drawn: keep the newest message in view while they load.
+  el.addEventListener('load', () => { if (stick) el.scrollTop = el.scrollHeight; }, true);
 
   function systemLine(m) {
     const who = m.sender === S.me.username ? 'You' : m.sender;
@@ -88,8 +96,10 @@ export function createMessageList(convId, { compact = false } = {}) {
       if (k !== day) { day = k; el.append(h('div', { class: 'day' }, h('span', null, dayLabel(m.at)))); }
       el.append(m.kind === 'clear' ? systemLine(m) : bubble(m, lastMine));
     }
+    if (detail && detail.incoming && !stick) jump.hidden = false;
+    el.append(jump);
     if (detail && detail.older) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
-    else if (stick || (detail && detail.sent)) el.scrollTop = el.scrollHeight;
+    else if (stick || (detail && detail.sent)) { el.scrollTop = el.scrollHeight; jump.hidden = true; }
     else el.scrollTop = prevTop;
   }
 
@@ -182,8 +192,15 @@ export function createComposer(convId, { compact = false } = {}) {
       tray.append(h('div', { class: 'tray-item' }, thumb, rm));
     });
     if (files.length) tray.append(h('span', { class: 'tray-note' }, files.length === 1 ? '1 file ready. Add a caption if you like, then Send.' : files.length + ' files ready. Add a caption if you like, then Send.'));
-    area.placeholder = files.length ? 'Add a caption (optional)...' : 'Write a message...';
+    placeholder();
   }
+
+  // On a narrow phone with big text, a short hint fits on one line.
+  function placeholder() {
+    const narrow = area.clientWidth > 0 && area.clientWidth < 230;
+    area.placeholder = files.length ? (narrow ? 'Caption...' : 'Add a caption (optional)...') : (narrow ? 'Message...' : 'Write a message...');
+  }
+  if ('ResizeObserver' in window) new ResizeObserver(placeholder).observe(area);
 
   function addFiles(list) {
     let refused = 0;

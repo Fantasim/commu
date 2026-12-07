@@ -87,6 +87,8 @@ document.addEventListener('pointerdown', (e) => {
   if (activeMenu && !activeMenu.root.contains(e.target)) closeMenu();
 });
 addEventListener('resize', () => closeMenu());
+// Escape closes an open menu wherever the focus is (a menu opened by a click keeps the focus on its button).
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && activeMenu) { e.preventDefault(); closeMenu(true); } });
 
 function visibleItems(pop) {
   return [...pop.querySelectorAll('[role="menuitem"]:not([disabled])')].filter((el) => el.offsetParent !== null);
