@@ -128,7 +128,7 @@ with an HTTP status; codes are stable strings the UI maps to plain words.
 | `POST /api/gate` | `{password}` | `204`, sets `commu_gate` (30 days). `401 bad_password`, `429 slow_down` |
 | `POST /api/join` | `{code}` | `200 {inviter}` (`""` when the operator made the code) and a 2-hour `commu_gate`, so an invite link never needs the site password. `400 bad_invite`, `429 slow_down` (10 failures per 15 minutes per IP). Does not sign anyone in |
 | `GET /api/kdf?username=` | | `{salt,iter}`; unknown names get a deterministic fake salt (no enumeration) |
-| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass}` | `201 {...me, connect?}`, signed in, full 30-day `commu_gate`. `connect` = the inviter's username when the invite was a member's: a pending request from the new member to the inviter now exists (the inviter gets a live `request` event and still has to accept). `400 bad_invite`, `409 name_taken` |
+| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass}` | `201 {...me, conversation?}`, signed in, full 30-day `commu_gate`. `conversation` (6.3) is present when the invite was a member's: inviting someone means wanting to talk to them, so the conversation between the new member and the inviter is created with the account, no request to accept. The inviter gets a live `conversation.new` event. `400 bad_invite`, `409 name_taken` |
 | `POST /api/login` | `{username,auth}` | `200 me` or `401 bad_login` (same for unknown user) |
 | `POST /api/logout` | | `204` |
 | `GET /api/me` | | `me` (signed in) |
@@ -208,6 +208,7 @@ Server to client:
 | `clear` | `conv`, `by`, `message` (the marker) |
 | `request` | `id`, `username` (new incoming request) |
 | `request.accepted` | `id`, `conversation` |
+| `conversation.new` | `conversation`, `by`: someone joined Commu with your invite link; the conversation with them is ready |
 | `call.invite` | `conv`, `cid`, `from`, `video` |
 | `call.accept` / `call.decline` / `call.end` | `conv`, `cid`, `from` |
 | `call.signal` | `conv`, `cid`, `from`, `env` |
@@ -228,7 +229,9 @@ Clients are limited to about 300 socket messages per 10 seconds.
 
 - Membership on every conversation route (a non-member gets `404`, never `403`).
 - Body size limits, per-IP and per-user rate limits, `Origin` check on the socket, CSRF header on mutations.
-- Invites: single use, 48 h, 3 open per member, recorded as `invited_by` for the account created.
-- Request flow: nothing is shared and no conversation exists until the other person accepts.
+- Invites: single use, 48 h, 3 open per member, recorded as `invited_by` for the account created. A member's invite
+  also creates the conversation between the inviter and the new member.
+- Request flow (reaching an existing member by name or contact link): nothing is shared and no conversation exists
+  until the other person accepts.
 - Clear: one transaction deleting all messages of the conversation and inserting the marker; both people are
   notified live.

@@ -134,24 +134,22 @@ await step('alice presses Invite a friend: the LINK appears at once, with Copy l
   await shot(a, '02-invite-link-created.png');
 });
 
-await step('bobby opens the invite LINK: no password, lands on account creation, signs up, sees "You\'re in"', async () => {
+await step('bobby opens the invite LINK: no password, signs up, lands straight in the chat with alice', async () => {
   await signUpViaLink(bobby, linkBobby, 'alice', '03');
   const b = bobby.page;
-  await b.getByRole('heading', { name: 'You\'re in.' }).waitFor(T);
-  await b.locator('.pane').getByText('We asked alice to connect. You can chat as soon as they accept.').waitFor(T);
-  await b.locator('.requests').getByText('Waiting for').waitFor(T);
-  await shot(b, '04-bobby-welcome.png');
+  await b.getByRole('heading', { name: 'alice' }).waitFor(T);
+  await b.getByLabel('Write a message to alice', { exact: true }).waitFor(T);
+  await b.getByText('You\'re in. Say hello to alice.').waitFor(T);
+  if (await b.locator('.requests .req').count()) throw new Error('nothing may be left waiting: the invite is the agreement');
+  await shot(b, '04-bobby-in-chat.png');
 });
 
-await step('alice sees bobby\'s request live at the top of the sidebar and accepts it there', async () => {
-  const a = alice.page, b = bobby.page;
-  const req = a.locator('.requests .req', { hasText: 'bobby wants to chat' });
-  await req.waitFor(T);
-  await shot(a, '05-alice-sees-request.png');
-  await req.getByRole('button', { name: 'Accept bobby' }).click();
+await step('alice gets the chat with bobby live, nothing to accept', async () => {
+  const a = alice.page;
   await a.locator('.conv', { hasText: 'bobby' }).waitFor(T);
-  await b.locator('.conv', { hasText: 'alice' }).waitFor(T);
-  if (await a.locator('.requests .req').count()) throw new Error('the request should be gone after accepting');
+  await a.getByText('bobby joined Commu with your invite. You can chat now.').waitFor(T);
+  if (await a.locator('.requests .req').count()) throw new Error('no request should exist for an invited friend');
+  await shot(a, '05-alice-has-chat.png');
 });
 
 await step('carol signs up with a typed code; alice asks her by exact name; carol accepts from the sidebar', async () => {
@@ -416,7 +414,7 @@ await step('phone layout (360px): list, thread, back', async () => {
   if (tooSmall.length) throw new Error('text under 13px: ' + tooSmall.join(', '));
 });
 
-await step('phone (360px): a friend joins by link, sees the get-started card, alice sees the request on her phone', async () => {
+await step('phone (360px): a friend joins by link, lands in the chat with alice, alice has it on her phone', async () => {
   const a = alice.page;
   await a.locator('.new-btn').click();
   const dlg = a.getByRole('dialog', { name: 'Add someone' });
@@ -433,13 +431,14 @@ await step('phone (360px): a friend joins by link, sees the get-started card, al
   dora.page.on('pageerror', (e) => problems.push('dora pageerror: ' + e.message));
   await signUpViaLink(dora, link, 'alice', '07-phone');
   const d = dora.page;
-  await d.getByText('Waiting for').first().waitFor(T);
-  await d.getByRole('heading', { name: 'You\'re in.' }).waitFor(T);
-  await shot(d, '08-phone-welcome.png');
-  await d.locator('.side-start').getByRole('button', { name: 'Invite a friend' }).click();
-  await d.locator('.side-start .invite-link').first().waitFor(T);
-  await d.locator('.side-start .invite-link').first().scrollIntoViewIfNeeded();
-  await shot(d, '09-phone-invite-link.png');
+  await d.getByRole('heading', { name: 'alice' }).waitFor(T);
+  await d.getByLabel('Write a message to alice', { exact: true }).fill('Hi alice, I made it!');
+  await d.getByLabel('Write a message to alice', { exact: true }).press('Enter');
+  await d.locator('.msg.out', { hasText: 'I made it' }).locator('.ticks').waitFor(T);
+  await shot(d, '08-phone-dora-in-chat.png');
+  await d.getByRole('button', { name: 'Back to all conversations' }).click();
+  await d.locator('.conv', { hasText: 'alice' }).waitFor(T);
+  await shot(d, '09-phone-dora-list.png');
   const over = await d.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   if (over > 0) throw new Error('phone welcome overflows sideways by ' + over);
   const tooSmall = await d.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 13 && e.offsetParent).map((e) => e.tagName + ':' + e.textContent.trim().slice(0, 20)));
@@ -450,11 +449,11 @@ await step('phone (360px): a friend joins by link, sees the get-started card, al
   ap.setDefaultTimeout(15000);
   await ap.goto(URL);
   await signInAs(ap, 'alice');
-  const req = ap.locator('.requests .req', { hasText: 'dora wants to chat' });
-  await req.waitFor(T);
-  await shot(ap, '10-phone-incoming-request.png');
-  await req.getByRole('button', { name: 'Accept dora' }).click();
-  await ap.getByRole('heading', { name: 'dora' }).waitFor(T);
+  await ap.locator('.conv', { hasText: 'dora' }).click();
+  await ap.locator('.msg.in', { hasText: 'I made it' }).waitFor(T);
+  await shot(ap, '10-phone-alice-reads-dora.png');
+  await d.locator('.conv', { hasText: 'alice' }).click();
+  await d.locator('.msg.out', { hasText: 'I made it' }).locator('.ticks-read').waitFor(T);
 });
 
 await browser.close();

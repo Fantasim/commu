@@ -24,9 +24,9 @@ type User struct {
 	InvitedBy sql.NullInt64
 	CreatedAt int64
 
-	// ConnectReqID is set by CreateUser when the account came from a member's invite: the id of the pending
-	// request from the new member to the inviter (the inviter still has to accept it).
-	ConnectReqID int64
+	// ConvID is set by CreateUser when the account came from a member's invite: inviting someone means you want
+	// to talk to them, so the conversation between the new member and the inviter exists from the start.
+	ConvID string
 }
 
 // NewProof builds (salt, SHA-256(salt||proof)) for a client-supplied proof.
@@ -106,11 +106,11 @@ func (s *Store) CreateUser(ctx context.Context, u *User, inviteCode string) erro
 			return fmt.Errorf("use invite: %w", err)
 		}
 		if createdBy.Valid {
-			id, err := createRequestTx(ctx, tx, u.ID, createdBy.Int64)
-			if err != nil {
-				return fmt.Errorf("request to inviter: %w", err)
+			a, b := orderPair(u.ID, createdBy.Int64)
+			u.ConvID = randToken(16)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (id, user_a, user_b, created_at) VALUES (?,?,?,?)`, u.ConvID, a, b, nowMs()); err != nil {
+				return fmt.Errorf("conversation with inviter: %w", err)
 			}
-			u.ConnectReqID = id
 		}
 		return nil
 	})

@@ -351,7 +351,7 @@ func TestJoinLockout(t *testing.T) {
 	}
 }
 
-func TestMemberInviteBecomesPendingRequestToInviter(t *testing.T) {
+func TestMemberInviteStartsTheConversationAtOnce(t *testing.T) {
 	e := newEnv(t)
 	a := e.register("alice", e.operatorInvite())
 	_, _ = a.do("POST", "/api/invites", nil)
@@ -370,16 +370,26 @@ func TestMemberInviteBecomesPendingRequestToInviter(t *testing.T) {
 		"invite": list[0].Code, "username": "maya", "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
 		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10),
 	})
-	if code != 201 || !strings.Contains(string(rb), `"connect":"alice"`) {
-		t.Fatalf("register: %d %s", code, rb)
+	if code != 201 || !strings.Contains(string(rb), `"conversation":{`) || !strings.Contains(string(rb), `"username":"alice"`) {
+		t.Fatalf("register must return the conversation with alice: %d %s", code, rb)
+	}
+	// Ready on both sides, nothing to accept.
+	_, body = a.do("GET", "/api/conversations", nil)
+	if !strings.Contains(string(body), `"username":"maya"`) {
+		t.Fatalf("alice must already have the conversation with maya: %s", body)
 	}
 	_, body = a.do("GET", "/api/requests", nil)
-	if !strings.Contains(string(body), `"username":"maya"`) {
-		t.Fatalf("alice must see maya's request waiting: %s", body)
+	if strings.Contains(string(body), "maya") {
+		t.Fatalf("no request is left to accept: %s", body)
 	}
-	// Still her choice: nothing exists until she accepts.
-	_, body = a.do("GET", "/api/conversations", nil)
-	if strings.TrimSpace(string(body)) != "[]" {
-		t.Fatalf("no conversation before accept: %s", body)
+	// An operator invite (from the command line) has no inviter, so no conversation.
+	c2 := e.newClient()
+	e.do(c2, "POST", "/api/gate", map[string]string{"password": "door-pass"})
+	_, rb = e.do(c2, "POST", "/api/register", map[string]any{
+		"invite": e.operatorInvite(), "username": "nora", "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
+		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10),
+	})
+	if strings.Contains(string(rb), `"conversation"`) {
+		t.Fatalf("an operator invite starts no conversation: %s", rb)
 	}
 }

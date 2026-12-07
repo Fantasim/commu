@@ -10,6 +10,7 @@ import { mountCallUi } from './views/call.js';
 import { redeemAndTell } from './views/newconv.js';
 import { parseHash } from './views/connect.js';
 import { hangup } from './calls.js';
+import { openConv } from './router.js';
 
 const root = document.getElementById('root');
 let shell = null;
@@ -118,7 +119,6 @@ async function start(ctx) {
   S.me = ctx.user;
   S.pub = ctx.pub;
   S.priv = ctx.priv;
-  S.welcome = ctx.connect ? { connect: ctx.connect } : null;
   forget(INVITE_KEY);
   try {
     await loadAll();
@@ -133,6 +133,11 @@ async function start(ctx) {
   callUi = mountCallUi();
   startLive();
   redeemPending();
+  // Joined through a member's invite: the chat with them is ready, open it (Back returns to the list).
+  if (ctx.conversation && S.convs.has(ctx.conversation.id)) {
+    openConv(ctx.conversation.id);
+    toast('You\'re in. Say hello to ' + ctx.conversation.peer.username + '.');
+  }
 }
 
 async function boot() {

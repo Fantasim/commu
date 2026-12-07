@@ -169,9 +169,6 @@ textarea.input { resize: none; }
 .start h2 { margin: 0; font-size: 1.2rem; }
 .start p { margin: 0; }
 .start-action { display: flex; flex-direction: column; gap: .75rem; padding: 1.25rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--border); }
-.callout { display: flex; align-items: flex-start; gap: .75rem; padding: 1rem; border-radius: .85rem; background: var(--mint-dim); color: var(--mint); }
-.callout p { color: var(--text); font-size: 1.0625rem; }
-.start .while { margin-top: .5rem; font-size: 1.2rem; color: var(--muted-2); }
 .only-narrow { display: none; }
 .side-empty { margin: 0; padding: 1.5rem 1rem; color: var(--muted); text-align: center; }
 .side-start { padding: .25rem; }

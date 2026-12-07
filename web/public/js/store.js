@@ -16,7 +16,6 @@ export const S = {
   online: new Set(),
   route: { name: 'chat', conv: null },
   viewing: null,       // conversation id currently on screen (thread or in-call chat)
-  welcome: null        // { connect } right after sign-up with a member's invite link
 };
 
 const bus = new EventTarget();
@@ -33,7 +32,6 @@ export function resetState() {
   S.requests = { incoming: [], outgoing: [] };
   S.route = { name: 'chat', conv: null };
   S.viewing = null;
-  S.welcome = null;
   document.title = 'Commu';
 }
 
@@ -425,6 +423,12 @@ export function startLive() {
           break;
         case 'bye': emit('bye', ev.reason); break;
         case 'device.linked': emit('device.linked', ev); break;
+        case 'conversation.new': // someone joined with my invite link: the chat with them is ready
+          if (ev.conversation) await adopt(ev.conversation);
+          emit('convs');
+          play('connected');
+          toast((ev.by || 'Your friend') + ' joined Commu with your invite. You can chat now.');
+          break;
         case 'receipt': onReceipt(ev); break;
         default:
           if (typeof ev.t === 'string' && ev.t.startsWith('call.')) emit('call', ev);

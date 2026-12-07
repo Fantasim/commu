@@ -197,12 +197,15 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	s.setGate(w) // they are a member now: the full-length door cookie
 	out := struct {
 		meJSON
-		Connect string `json:"connect,omitempty"` // the inviter, who now holds a pending request from this member
+		// The conversation with the member who invited them: it exists from the start, ready to chat.
+		Conversation *store.Conversation `json:"conversation,omitempty"`
 	}{meJSON: me(u)}
-	if u.ConnectReqID != 0 && u.InvitedBy.Valid {
-		if inviter, err := s.st.UserByID(r.Context(), u.InvitedBy.Int64); err == nil {
-			out.Connect = inviter.Username
-			s.hub.Send(inviter.ID, map[string]any{"t": "request", "id": u.ConnectReqID, "username": u.Username})
+	if u.ConvID != "" && u.InvitedBy.Valid {
+		if mine, err := s.st.ConversationFor(r.Context(), u.ConvID, u.ID); err == nil {
+			out.Conversation = mine
+		}
+		if theirs, err := s.st.ConversationFor(r.Context(), u.ConvID, u.InvitedBy.Int64); err == nil {
+			s.hub.Send(u.InvitedBy.Int64, map[string]any{"t": "conversation.new", "conversation": theirs, "by": u.Username})
 		}
 	}
 	writeJSON(w, http.StatusCreated, out)
