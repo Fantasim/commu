@@ -32,10 +32,13 @@ html.ts1 { font-size: 112.5%; }
 html.ts2 { font-size: 125%; }
 
 *, *::before, *::after { box-sizing: border-box; }
+button, a, summary, [role="menuitem"], [role="tab"], label { touch-action: manipulation; } /* no double-tap zoom, no tap delay */
+.msgs, .side-scroll, .pane-scroll, .dlg-body, .mp-body, .vw-strip, .menu { overscroll-behavior: contain; } /* scrolling a list never moves the page */
 [hidden] { display: none !important; }
 
 body {
   margin: 0;
+  -webkit-tap-highlight-color: transparent; /* no grey flash on every tap (Safari) */
   background: var(--bg);
   color: var(--text);
   font: 1rem/1.5 var(--font);
@@ -281,7 +284,10 @@ button.chip { min-height: 2.75rem; cursor: pointer; }
 .new-btn .badge { background: var(--ink); color: var(--mint); }
 
 /* ---------- app shell ---------- */
-.shell { display: flex; flex-direction: column; height: 100dvh; }
+.shell { /* pinned to the visible part of the screen (js/viewport.js): the keyboard never pushes the header away */
+  position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); display: flex; flex-direction: column;
+  height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); } /* top, not transform: menus inside keep their place */
+body:has(> #root > .shell) { overflow: hidden; overscroll-behavior: none; }
 .app { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(17rem, 23rem) minmax(0, 1fr); }
 .sidebar { display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); border-right: 1px solid var(--border); }
 .side-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .75rem 1rem; border-bottom: 1px solid var(--border); }
@@ -526,7 +532,7 @@ body.in-call { overflow: hidden; }
   .head-act, .btn.head-act { min-width: 44px; width: 44px; min-height: 44px; height: 44px; padding: 0; border: 0; color: var(--muted-2); }
   .head-act > span { display: none; }
   /* on a phone, little messages appear at the top: the message bar and keyboard stay free */
-  #toasts { top: max(.5rem, env(safe-area-inset-top)); bottom: auto; }
+  #toasts { top: calc(max(0px, env(safe-area-inset-top)) + 4rem); bottom: auto; } /* just under the header */
   #toasts .toast { animation-name: toast-down; }
   /* list <-> conversation: the conversation slides in, the list slides back in when you go back */
   .app[data-view="thread"] .pane { animation: slide-from-right .26s var(--ease-out); }
@@ -655,24 +661,26 @@ dialog.fs::backdrop { background: #000; }
 .vw-who { font-weight: 600; font-size: 1.0625rem; }
 .vw-when { font-size: .875rem; color: rgba(255, 255, 255, .75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vw-count { font-size: .9375rem; color: rgba(255, 255, 255, .8); white-space: nowrap; }
-.vw-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: pan-y; }
-.vw-slide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: transform .2s ease-out; }
-.vw-slide.dragging { transition: none; }
-.vw-slide.from-right { animation: vw-in-right .22s ease-out; }
-.vw-slide.from-left { animation: vw-in-left .22s ease-out; }
-@keyframes vw-in-right { from { transform: translateX(35%); opacity: .2; } }
-@keyframes vw-in-left { from { transform: translateX(-35%); opacity: .2; } }
-.vw-media { max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; transition: transform .2s; }
+.vw-stage { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+/* three slides side by side (previous, current, next) that move as one strip */
+.vw-track { display: flex; width: 300%; height: 100%; will-change: transform; }
+.vw-slide { position: relative; flex: none; width: calc(100% / 3); height: 100%; overflow: hidden; }
+.vw-frame { position: absolute; inset: 0; will-change: transform; }
+.vw-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.vw-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0;
+  transition: opacity .25s ease-out, transform .25s cubic-bezier(.2, .8, .2, 1); user-select: none; -webkit-user-drag: none; }
+.vw-media.in { opacity: 1; }
 img.vw-media { cursor: zoom-in; }
 img.vw-media.zoomed { transform: scale(2.2); cursor: zoom-out; }
-.vw-placeholder { position: absolute; max-width: 100%; max-height: 100%; object-fit: contain; filter: blur(8px); opacity: .55; }
-.vw-wait { position: relative; padding: .5rem 1rem; border-radius: 2rem; background: rgba(0, 0, 0, .6); }
+.vw-playmark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; justify-content: center;
+  width: 4.75rem; height: 4.75rem; border-radius: 50%; background: rgba(0, 0, 0, .55); color: #fff; pointer-events: none; }
+.vw-wait { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: .5rem 1rem; border-radius: 2rem; background: rgba(0, 0, 0, .6); }
 .vw-nav { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; z-index: 1;
   width: 3.75rem; height: 3.75rem; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .45); color: #fff; cursor: pointer; }
 .vw-nav:hover:not(:disabled) { background: rgba(0, 0, 0, .7); }
 .vw-nav:disabled { display: none; }
 .vw-nav.prev { left: .5rem; } .vw-nav.next { right: .5rem; }
-.vw-caption { margin: 0; padding: .5rem 1rem; text-align: center; background: rgba(0, 0, 0, .85); font-size: 1.0625rem; }
+.vw-caption { position: relative; z-index: 1; margin: 0; padding: .5rem 1rem; text-align: center; background: rgba(0, 0, 0, .85); font-size: 1.0625rem; transition: opacity .2s; }
 .vw-strip { display: flex; gap: .3rem; padding: .5rem .75rem; padding-bottom: max(.5rem, env(safe-area-inset-bottom)); overflow-x: auto;
   background: rgba(0, 0, 0, .85); scrollbar-width: thin; scrollbar-color: #555 transparent; }
 .vw-thumb { position: relative; flex: none; width: 3.5rem; height: 3.5rem; padding: 0; border: .15rem solid transparent; border-radius: .5rem;
@@ -790,3 +798,24 @@ dialog.fs[open] { animation: fade-in .18s ease-out; }
 @keyframes slide-from-right { from { transform: translateX(28%); opacity: .3; } }
 @keyframes slide-from-left { from { transform: translateX(-18%); opacity: .3; } }
 @keyframes send-fly { 45% { transform: translate(9px, -9px) rotate(-12deg); opacity: 0; } 46% { transform: translate(-9px, 9px); opacity: 0; } }
+
+/* ---------- "is typing" ---------- */
+.typing-line { display: inline-flex; align-items: baseline; gap: .1rem; color: var(--mint); font-size: .875rem; font-style: italic; white-space: nowrap; }
+.typing-line[hidden] { display: none; }
+.conv-preview.typing-line { font-size: inherit; }
+.typing-dots { display: inline-flex; gap: .12rem; margin-left: .1rem; }
+.typing-dots i { width: .28rem; height: .28rem; border-radius: 50%; background: currentColor; animation: typing-dot 1.2s ease-in-out infinite; }
+.typing-dots i:nth-child(2) { animation-delay: .15s; }
+.typing-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes typing-dot { 0%, 60%, 100% { opacity: .25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-.15rem); } }
+
+/* the viewer: its own black layer (so swiping down can fade it), the bars fade away while a picture moves */
+dialog.viewer-fs { background: transparent !important; }
+dialog.viewer-fs[open] { animation: none; }
+dialog.viewer-fs::backdrop { background: transparent; animation: none; }
+.vw-bg { position: absolute; inset: 0; z-index: 0; background: #000; }
+.vw-top, .vw-strip { position: relative; z-index: 2; transition: opacity .2s ease-out; }
+.vw-top.faded, .vw-strip.faded, .vw-caption.faded { opacity: 0; pointer-events: none; }
+/* pictures fade in when they arrive instead of popping */
+.media-tile img, .mp-tile img, .vw-thumb img, .link-card img, .post-pics img { transition: opacity .25s ease-out; }
+.media-tile img:not([src]), .mp-tile img:not([src]), .vw-thumb img:not([src]) { opacity: 0; }

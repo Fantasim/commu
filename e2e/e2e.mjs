@@ -222,6 +222,23 @@ await step('messages are end-to-end: sent, delivered live, decrypted', async () 
   await a.screenshot({ path: SHOTS + '/e2e-02-chat.png' });
 });
 
+await step('"is typing": shown live under the name and in the list, gone when the message arrives or the box is cleared', async () => {
+  const a = alice.page, b = bobby.page;
+  const box = a.getByLabel('Write a message to bobby', { exact: true });
+  await box.pressSequentially('Are you coming', { delay: 30 });
+  await b.locator('.thread-head .typing-line:not([hidden])').waitFor(T);
+  await b.locator('.conv', { hasText: 'alice' }).locator('.typing-line').waitFor(T);
+  await shot(b, 'e2e-02b-typing.png');
+  await box.press('Enter');
+  await b.locator('.msg.in', { hasText: 'Are you coming' }).waitFor(T);
+  await b.locator('.thread-head .typing-line').waitFor({ state: 'hidden', timeout: 3000 });
+  await box.pressSequentially('hmm', { delay: 30 });
+  await b.locator('.thread-head .typing-line:not([hidden])').waitFor(T);
+  await box.fill('');
+  await box.dispatchEvent('input');
+  await b.locator('.thread-head .typing-line').waitFor({ state: 'hidden', timeout: 3000 });
+});
+
 await step('the database holds only ciphertext, no plaintext anywhere', async () => {
   if (REMOTE) return;
   const out = execFileSync('python3', ['-c', `
@@ -229,7 +246,7 @@ import sqlite3,sys
 c=sqlite3.connect('${dataDir}/commu.db')
 rows=c.execute("select iv,ct from messages where kind='msg'").fetchall()
 blob=' '.join(a+b for a,b in rows)+' '.join(str(x) for x in c.execute('select * from users').fetchall())
-assert len(rows)==2, rows
+assert len(rows)>=2, rows
 for needle in ['tacos','salsa','lunch','${pass}']:
     assert needle not in blob, needle
 print('ok', len(rows))

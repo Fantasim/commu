@@ -1,4 +1,5 @@
 // Entry point: decides which screen to show (sign-in, unlock, chat) and wires the pieces together.
+import './viewport.js';
 import { get, post, onUnauthorized, plainError, ApiError } from './api.js';
 import { loadIdentity, clearIdentity } from './keystore.js';
 import { S, resetState, loadAll, startLive, stopLive, on, acceptInvite } from './store.js';

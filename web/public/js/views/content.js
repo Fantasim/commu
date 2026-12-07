@@ -192,7 +192,7 @@ function mediaGrid(m, convId) {
       lazyImage(it.thumb || (it.kind === 'image' ? it : null), ''),
       it.kind === 'video' ? h('span', { class: 'media-play' }, icon('play', 28), it.dur ? h('span', null, fmtDur(it.dur)) : null) : null,
       i === 3 && items.length > 4 ? h('span', { class: 'media-more' }, '+' + (items.length - 4)) : null);
-    tile.addEventListener('click', () => openViewer(convId, it.id));
+    tile.addEventListener('click', () => openViewer(convId, it.id, { from: tile }));
     grid.append(tile);
   });
   return grid;

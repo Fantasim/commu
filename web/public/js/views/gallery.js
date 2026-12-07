@@ -60,12 +60,13 @@ function fileName(it) {
 }
 
 /** A full-screen modal layer (Escape closes it, focus stays inside). */
-function fullscreen(label, cls, onClose) {
+function fullscreen(label, cls, onClose, leave) {
   const dlg = h('dialog', { class: 'fs ' + cls, 'aria-label': label });
   let closed = false;
-  function close() {
+  async function close() {
     if (closed) return;
     closed = true;
+    if (leave) { try { await leave(); } catch (e) { /* close anyway */ } }
     if (dlg.open) dlg.close();
     dlg.remove();
     if (onClose) onClose();
@@ -78,52 +79,89 @@ function fullscreen(label, cls, onClose) {
 
 /* ---------- the viewer ---------- */
 
-/** Opens the viewer on the item with id startId. only: 'image' | 'video' | undefined (both). */
-export function openViewer(convId, startId, { only } = {}) {
+const EASE = 'cubic-bezier(.2, .8, .2, 1)';
+const reduced = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+/** Where a picture of w x h sits when fitted ("contain") into box. */
+function fitRect(box, w, hgt) {
+  if (!w || !hgt) return box;
+  const s = Math.min(box.width / w, box.height / hgt);
+  const fw = w * s, fh = hgt * s;
+  return { left: box.left + (box.width - fw) / 2, top: box.top + (box.height - fh) / 2, width: fw, height: fh };
+}
+
+/**
+ * Opens the viewer on the item with id startId. only: 'image' | 'video' | undefined (both).
+ * from: the tapped thumbnail (an element): the picture grows out of it, and shrinks back into it on close.
+ */
+export function openViewer(convId, startId, { only, from } = {}) {
   let items = mediaOf(convId).filter((x) => !only || x.kind === only);
   if (!items.length) return;
   let i = Math.max(0, items.findIndex((x) => x.id === startId));
+  const openedId = items[i].id;
 
   const counter = h('span', { class: 'vw-count' });
   const who = h('span', { class: 'vw-who' });
   const when = h('span', { class: 'vw-when' });
   const closeBtn = h('button', { type: 'button', class: 'vw-btn', 'aria-label': 'Close' }, icon('close', 26));
   const save = h('button', { type: 'button', class: 'vw-btn labelled' }, icon('download', 22), h('span', null, 'Save'));
+  const bg = h('div', { class: 'vw-bg' });
   const stage = h('div', { class: 'vw-stage' });
-  const slide = h('div', { class: 'vw-slide' });
+  const track = h('div', { class: 'vw-track' });
+  const slots = [h('div', { class: 'vw-slide' }), h('div', { class: 'vw-slide' }), h('div', { class: 'vw-slide' })];
+  track.append(...slots);
   const caption = h('p', { class: 'vw-caption', hidden: true });
   const prev = h('button', { type: 'button', class: 'vw-nav prev', 'aria-label': 'Previous' }, icon('back', 34));
   const next = h('button', { type: 'button', class: 'vw-nav next', 'aria-label': 'Next' }, icon('chevron', 34));
   const strip = h('div', { class: 'vw-strip', role: 'listbox', 'aria-label': 'All photos and videos' });
-  stage.append(slide, prev, next);
+  const top = h('header', { class: 'vw-top' }, closeBtn, h('div', { class: 'vw-info' }, who, when), counter, save);
+  stage.append(track, prev, next);
 
-  const { dlg, close } = fullscreen('Photos and videos', 'viewer-fs', () => { token++; });
-  closeBtn.addEventListener('click', close);
-  dlg.append(
-    h('header', { class: 'vw-top' }, closeBtn, h('div', { class: 'vw-info' }, who, when), counter, save),
-    stage, caption, strip);
+  const frames = new Map(); // item id -> its frame (kept while it is current or a neighbour, so swiping never reloads)
 
-  let token = 0;
-  let zoomed = false;
-
-  function renderStrip() {
-    clear(strip);
-    items.forEach((it, k) => {
-      const b = h('button', {
-        type: 'button', class: 'vw-thumb' + (k === i ? ' on' : ''), role: 'option', 'aria-selected': String(k === i),
-        'aria-label': (it.kind === 'video' ? 'Video' : 'Photo') + ' ' + (k + 1) + ' of ' + items.length
-      }, lazyImage(it.thumb || it, ''), it.kind === 'video' ? h('span', { class: 'vw-thumb-play' }, icon('play', 14)) : null);
-      b.addEventListener('click', () => go(k - i));
-      strip.append(b);
-    });
-    const cur = strip.children[i];
-    if (cur) cur.scrollIntoView({ inline: 'center', block: 'nearest' });
+  /** One picture: the small preview at once, the full picture cross-fading in when it is ready. */
+  function frameFor(it) {
+    if (frames.has(it.id)) return frames.get(it.id);
+    const box = h('div', { class: 'vw-frame' });
+    if (it.thumb || it.kind === 'image') box.append(lazyImage(it.thumb || it, '', 'vw-placeholder'));
+    if (it.kind === 'video') box.append(h('span', { class: 'vw-playmark' }, icon('play', 40)));
+    if (it.kind === 'image') {
+      attachmentUrl(it).then((url) => {
+        const img = h('img', { class: 'vw-media', src: url, alt: 'Photo from ' + it.sender, draggable: 'false' });
+        img.addEventListener('load', () => { img.classList.add('in'); }, { once: true });
+        box.append(img);
+      }).catch(() => box.append(h('p', { class: 'vw-wait' }, 'This photo is not available any more.')));
+    }
+    frames.set(it.id, box);
+    return box;
   }
 
-  async function show(dir = 0) {
+  /** The current video plays; the others are stills. */
+  function syncVideo() {
+    for (const [id, box] of frames) {
+      const v = box.querySelector('video');
+      if (id !== items[i].id && v) { v.pause(); v.remove(); box.querySelector('.vw-playmark')?.removeAttribute('hidden'); }
+    }
     const it = items[i];
-    const my = ++token;
-    zoomed = false;
+    if (it.kind !== 'video') return;
+    const box = frameFor(it);
+    if (box.querySelector('video')) return;
+    attachmentUrl(it).then((url) => {
+      if (items[i] !== it || box.querySelector('video')) return;
+      const v = h('video', { class: 'vw-media in', controls: true, playsinline: true, preload: 'auto' });
+      v.src = url;
+      box.append(v);
+      box.querySelector('.vw-playmark')?.setAttribute('hidden', '');
+      v.play().catch(() => { /* the person presses play */ });
+    }).catch(() => box.append(h('p', { class: 'vw-wait' }, 'This video is not available any more.')));
+  }
+
+  function render() {
+    const keep = new Set([items[i - 1], items[i], items[i + 1]].filter(Boolean).map((x) => x.id));
+    for (const id of [...frames.keys()]) if (!keep.has(id)) { frames.get(id).querySelector('video')?.pause(); frames.delete(id); }
+    [items[i - 1], items[i], items[i + 1]].forEach((it, k) => slots[k].replaceChildren(...(it ? [frameFor(it)] : [])));
+    const it = items[i];
     counter.textContent = (i + 1) + ' / ' + items.length;
     who.textContent = it.sender === S.me.username ? 'You' : it.sender;
     when.textContent = shortDayFmt.format(new Date(it.at)) + ', ' + timeFmt.format(new Date(it.at)) + (it.kind === 'video' && it.dur ? ' · ' + fmtDur(it.dur) : '');
@@ -132,45 +170,140 @@ export function openViewer(convId, startId, { only } = {}) {
     prev.disabled = i === 0;
     next.disabled = i === items.length - 1;
     [...strip.children].forEach((c, k) => { c.classList.toggle('on', k === i); c.setAttribute('aria-selected', String(k === i)); });
-    const cur = strip.children[i];
-    if (cur) cur.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
-
-    slide.querySelectorAll('video').forEach((v) => v.pause());
-    clear(slide);
-    slide.className = 'vw-slide' + (dir > 0 ? ' from-right' : dir < 0 ? ' from-left' : '');
-    slide.style.transform = '';
-    const ph = it.thumb ? lazyImage(it.thumb, '', 'vw-placeholder') : null;
-    const wait = h('p', { class: 'vw-wait' }, it.kind === 'video' ? 'Loading the video...' : 'Loading...');
-    slide.append(...[ph, wait].filter(Boolean));
-    try {
-      const url = await attachmentUrl(it);
-      if (my !== token) return;
-      clear(slide);
-      if (it.kind === 'video') {
-        const v = h('video', { class: 'vw-media', controls: true, playsinline: true, preload: 'auto' });
-        v.src = url;
-        slide.append(v);
-        v.play().catch(() => { /* the person presses play */ });
-      } else {
-        slide.append(h('img', { class: 'vw-media', src: url, alt: 'Photo from ' + it.sender, draggable: 'false' }));
-      }
-    } catch (e) {
-      if (my !== token) return;
-      wait.textContent = 'This file is not available any more.';
-    }
-    // Warm the neighbours so the next swipe is instant.
+    strip.children[i]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
+    zoomed = false;
+    syncVideo();
     for (const k of [i + 1, i - 1]) if (items[k] && items[k].kind === 'image') attachmentUrl(items[k]).catch(() => {});
   }
 
-  function go(d) {
-    const n = i + d;
-    if (d === 0 || n < 0 || n >= items.length) { slide.style.transform = ''; return; }
-    i = n;
-    show(d);
+  function renderStrip() {
+    strip.replaceChildren(...items.map((it, k) => {
+      const b = h('button', {
+        type: 'button', class: 'vw-thumb' + (k === i ? ' on' : ''), role: 'option', 'aria-selected': String(k === i),
+        'aria-label': (it.kind === 'video' ? 'Video' : 'Photo') + ' ' + (k + 1) + ' of ' + items.length
+      }, lazyImage(it.thumb || it, ''), it.kind === 'video' ? h('span', { class: 'vw-thumb-play' }, icon('play', 14)) : null);
+      b.addEventListener('click', () => jump(k));
+      return b;
+    }));
   }
 
-  prev.addEventListener('click', () => go(-1));
-  next.addEventListener('click', () => go(1));
+  /* the strip moves as one: drag with the finger, then glide to the neighbour or spring back */
+  const CENTER = -100 / 3;
+  let busy = false;
+  const setTrack = (pct, px = 0, animate = false) => {
+    track.style.transition = animate && !reduced() ? 'transform .32s ' + EASE : 'none';
+    track.style.transform = 'translate3d(calc(' + pct + '% + ' + px + 'px), 0, 0)';
+  };
+  function slideTo(d) {
+    const n = i + d;
+    if (busy) return;
+    if (d === 0 || n < 0 || n >= items.length) { setTrack(CENTER, 0, true); return; }
+    busy = true;
+    setTrack(d > 0 ? 2 * CENTER : 0, 0, true);
+    const done = () => { i = n; setTrack(CENTER); render(); busy = false; };
+    if (reduced()) done(); else track.addEventListener('transitionend', done, { once: true });
+  }
+  function jump(n) { // from the strip: no long slide through everything, a quick fade instead
+    if (n === i || busy) return;
+    i = n;
+    render();
+    const f = slots[1].firstChild;
+    if (f && !reduced()) f.animate([{ opacity: 0, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: EASE });
+  }
+
+  let zoomed = false;
+  function toggleZoom(e) {
+    const img = slots[1].querySelector('img.vw-media.in') || slots[1].querySelector('img.vw-placeholder');
+    if (!img) return;
+    zoomed = !zoomed;
+    if (zoomed && e && e.clientX) {
+      const r = img.getBoundingClientRect();
+      img.style.transformOrigin = ((e.clientX - r.left) / r.width * 100) + '% ' + ((e.clientY - r.top) / r.height * 100) + '%';
+    }
+    img.classList.toggle('zoomed', zoomed);
+  }
+
+  /* touch: sideways = browse, downwards = close (the picture follows the finger, the black fades) */
+  let x0 = null, y0 = 0, dx = 0, dy = 0, axis = '', lastTap = 0;
+  stage.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || zoomed || busy) { x0 = null; return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = dy = 0; axis = '';
+  }, { passive: true });
+  stage.addEventListener('touchmove', (e) => {
+    if (x0 === null) return;
+    dx = e.touches[0].clientX - x0;
+    dy = e.touches[0].clientY - y0;
+    if (!axis && Math.hypot(dx, dy) > 8) axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (axis === 'x') {
+      const edge = (dx > 0 && i === 0) || (dx < 0 && i === items.length - 1);
+      setTrack(CENTER, edge ? dx / 3 : dx); // a little resistance at the ends
+    } else if (axis === 'y' && dy > 0) {
+      const f = slots[1].firstChild;
+      if (f) { f.style.transition = 'none'; f.style.transform = 'translate3d(' + dx / 3 + 'px,' + dy + 'px,0) scale(' + Math.max(0.7, 1 - dy / 1200) + ')'; }
+      bg.style.opacity = String(Math.max(0.15, 1 - dy / 400));
+      chrome(dy < 20);
+    }
+  }, { passive: true });
+  stage.addEventListener('touchend', () => {
+    if (x0 === null) return;
+    x0 = null;
+    if (!axis) { // a tap: two quick taps zoom
+      const now = Date.now();
+      if (now - lastTap < 300) toggleZoom();
+      lastTap = now;
+      return;
+    }
+    if (axis === 'x') {
+      slideTo(Math.abs(dx) > Math.min(80, stage.clientWidth / 5) ? (dx < 0 ? 1 : -1) : 0);
+      return;
+    }
+    const f = slots[1].firstChild;
+    if (dy > 110) { close(); return; }
+    if (f) { f.style.transition = 'transform .25s ' + EASE; f.style.transform = ''; }
+    bg.style.transition = 'opacity .25s'; bg.style.opacity = '1';
+    chrome(true);
+  });
+  stage.addEventListener('dblclick', (e) => { if (e.target.tagName === 'IMG') toggleZoom(e); });
+
+  const chrome = (show) => { for (const el of [top, strip, caption]) el.classList.toggle('faded', !show); };
+
+  /* growing out of the thumbnail, and back into it: the thumbnail is the centre square of the picture, so the
+     animation starts as that square (same place, size and rounded corners) and opens up to the whole picture */
+  function flipFrom(el, fromRect, reverse) {
+    if (!el || !fromRect || reduced()) return Promise.resolve();
+    const it = items[i];
+    const st = stage.getBoundingClientRect();
+    const target = fitRect(st, it.w, it.h);
+    const side = Math.min(target.width, target.height);
+    if (!side) return Promise.resolve();
+    const s = fromRect.width / side;
+    const tx = (fromRect.left + fromRect.width / 2) - (st.left + st.width / 2);
+    const ty = (fromRect.top + fromRect.height / 2) - (st.top + st.height / 2);
+    const ix = (st.width - side) / 2 / st.width * 100, iy = (st.height - side) / 2 / st.height * 100;
+    const start = { transform: 'translate3d(' + tx + 'px,' + ty + 'px,0) scale(' + s + ')', clipPath: 'inset(' + iy + '% ' + ix + '% round ' + (12 / s) + 'px)' };
+    const end = { transform: 'translate3d(0,0,0) scale(1)', clipPath: 'inset(0% 0% round 0px)' };
+    const a = el.animate(reverse ? [end, start] : [start, end], { duration: reverse ? 240 : 320, easing: EASE, fill: reverse ? 'forwards' : 'none' });
+    return a.finished.catch(() => {});
+  }
+  const visibleRect = (el) => {
+    if (!el || !el.isConnected) return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.bottom > 0 && r.top < innerHeight ? r : null;
+  };
+
+  async function leave() {
+    const f = slots[1].firstChild;
+    const back = items[i].id === openedId ? visibleRect(from) : null;
+    chrome(false);
+    if (!reduced()) bg.animate([{ opacity: getComputedStyle(bg).opacity }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
+    if (back && f) { f.style.transform = ''; await flipFrom(f, back, true); }
+    else if (f && !reduced()) await f.animate([{ opacity: 1 }, { opacity: 0, transform: (f.style.transform || '') + ' scale(.92)' }], { duration: 200, easing: EASE, fill: 'forwards' }).finished.catch(() => {});
+  }
+
+  const { dlg, close } = fullscreen('Photos and videos', 'viewer-fs', () => frames.forEach((b) => b.querySelector('video')?.pause()), leave);
+  closeBtn.addEventListener('click', close);
+  prev.addEventListener('click', () => slideTo(-1));
+  next.addEventListener('click', () => slideTo(1));
   save.addEventListener('click', async () => {
     try {
       const url = await attachmentUrl(items[i]);
@@ -181,64 +314,39 @@ export function openViewer(convId, startId, { only } = {}) {
     } catch (e) { toast('This file could not be saved.', 'error'); }
   });
   dlg.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
-    else if (e.key === 'Home') { e.preventDefault(); go(-i); }
-    else if (e.key === 'End') { e.preventDefault(); go(items.length - 1 - i); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); slideTo(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); slideTo(1); }
+    else if (e.key === 'Home') { e.preventDefault(); jump(0); }
+    else if (e.key === 'End') { e.preventDefault(); jump(items.length - 1); }
   });
-
-  // Swipe: the picture follows the finger, then moves on or springs back.
-  let x0 = null, y0 = 0, dx = 0, lastTap = 0;
-  stage.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1 || zoomed) { x0 = null; return; }
-    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0;
-    slide.classList.add('dragging');
-  }, { passive: true });
-  stage.addEventListener('touchmove', (e) => {
-    if (x0 === null) return;
-    dx = e.touches[0].clientX - x0;
-    if (Math.abs(e.touches[0].clientY - y0) > Math.abs(dx) * 1.5) return;
-    slide.style.transform = 'translateX(' + dx + 'px)';
-  }, { passive: true });
-  stage.addEventListener('touchend', () => {
-    if (x0 === null) return;
-    slide.classList.remove('dragging');
-    const d = Math.abs(dx) > Math.min(90, stage.clientWidth / 5) ? (dx < 0 ? 1 : -1) : 0;
-    x0 = null;
-    if (Math.abs(dx) < 8) { // a tap: two quick taps zoom
-      const now = Date.now();
-      if (now - lastTap < 300) toggleZoom();
-      lastTap = now;
-    }
-    go(d);
-  });
-  stage.addEventListener('dblclick', (e) => { if (e.target.tagName === 'IMG') toggleZoom(e); });
-  function toggleZoom(e) {
-    const img = slide.querySelector('img.vw-media');
-    if (!img) return;
-    zoomed = !zoomed;
-    if (zoomed && e && e.clientX) {
-      const r = img.getBoundingClientRect();
-      img.style.transformOrigin = ((e.clientX - r.left) / r.width * 100) + '% ' + ((e.clientY - r.top) / r.height * 100) + '%';
-    }
-    img.classList.toggle('zoomed', zoomed);
-  }
+  dlg.append(bg, top, stage, caption, strip);
 
   renderStrip();
-  show();
-  closeBtn.focus();
+  setTrack(CENTER);
+  render();
+  closeBtn.focus({ preventScroll: true });
+  // grow out of the tapped thumbnail
+  const fromRect = visibleRect(from);
+  if (fromRect && !reduced()) {
+    chrome(false);
+    bg.style.opacity = '0';
+    nextFrame().then(async () => {
+      bg.style.transition = 'opacity .3s ease-out';
+      bg.style.opacity = '1';
+      await flipFrom(slots[1].firstChild, fromRect, false);
+      chrome(true);
+    });
+  }
 
   // The conversation may have older photos not loaded yet: fetch them, keep the same picture on screen.
   if (rec(convId).more) {
-    const keep = items[i].id;
+    const keepId = items[i].id;
     loadEverything(convId).then(() => {
       if (!dlg.isConnected) return;
       items = mediaOf(convId).filter((x) => !only || x.kind === only);
-      i = Math.max(0, items.findIndex((x) => x.id === keep));
+      i = Math.max(0, items.findIndex((x) => x.id === keepId));
       renderStrip();
-      counter.textContent = (i + 1) + ' / ' + items.length;
-      prev.disabled = i === 0;
-      next.disabled = i === items.length - 1;
+      render();
     }).catch(() => {});
   }
 }
@@ -318,7 +426,7 @@ export async function openGallery(convId, startTab = 'all') {
       const tile = h('button', { type: 'button', class: 'mp-tile', 'aria-label': (it.kind === 'video' ? 'Video' : 'Photo') + ' from ' + it.sender + ', ' + dayFmt.format(new Date(it.at)) },
         lazyImage(it.thumb || it, ''),
         it.kind === 'video' ? h('span', { class: 'mp-dur' }, icon('play', 14), it.dur ? fmtDur(it.dur) : '') : null);
-      tile.addEventListener('click', () => openViewer(convId, it.id, { only: tab === 'all' ? undefined : tab }));
+      tile.addEventListener('click', () => openViewer(convId, it.id, { only: tab === 'all' ? undefined : tab, from: tile }));
       grid.append(tile);
     }
   }

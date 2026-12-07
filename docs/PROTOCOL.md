@@ -295,7 +295,10 @@ Server to client:
 | `device.linked` | `label`: a QR device link of this account was just used (3.1) |
 | `bye` | `reason` (`"session_ended"`): the session was revoked, go to sign-in |
 
-Client to server: `call.invite {conv,cid,video}`, `call.accept {conv,cid}`, `call.decline {conv,cid}`,
+Client to server: `typing {conv, stop?}` (sent at most every 3 s while the person types, `stop:true` when they send or
+clear the box; relayed to the other member as `typing {conv, from, stop?}`, never stored: the server learns that
+someone types, never what; a reader treats "typing" as over after 6 s without a new one), `visible {v}` (section 9),
+`call.invite {conv,cid,video}`, `call.accept {conv,cid}`, `call.decline {conv,cid}`,
 `call.end {conv,cid}`, `call.signal {conv,cid,env}`. The server relays each to the other member of `conv`
 (adding `from`) and to nobody else; if the peer is offline it answers the sender with `call.end` (`reason:"offline"`).
 Messages are sent over REST, not the socket, so they are stored before they are delivered.

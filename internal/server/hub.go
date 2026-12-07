@@ -145,6 +145,7 @@ type inbound struct {
 	Video bool            `json:"video"`
 	Env   json.RawMessage `json:"env"`
 	V     *bool           `json:"v"` // "visible": the page is on screen or not
+	Stop  bool            `json:"stop"`
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -226,8 +227,29 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			s.hub.setVisible(c, *in.V)
 			continue
 		}
+		if in.T == "typing" {
+			s.relayTyping(ctx, c, in)
+			continue
+		}
 		s.relayCall(ctx, c, in)
 	}
+}
+
+// relayTyping passes "is typing" (or "stopped") to the other member of the conversation. Nothing is stored; the
+// server learns only that someone is typing, never what (PROTOCOL.md 7).
+func (s *Server) relayTyping(ctx context.Context, from *client, in inbound) {
+	if in.Conv == "" || len(in.Conv) > 64 {
+		return
+	}
+	conv, err := s.st.ConversationFor(ctx, in.Conv, from.userID)
+	if err != nil {
+		return
+	}
+	ev := map[string]any{"t": "typing", "conv": conv.ID, "from": from.username}
+	if in.Stop {
+		ev["stop"] = true
+	}
+	s.hub.Send(conv.PeerID, ev)
 }
 
 func mustJSON(v any) []byte {

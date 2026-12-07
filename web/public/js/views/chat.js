@@ -1,7 +1,7 @@
 // The signed-in shell: conversation list on the left (requests first), thread, settings or get-started card on the right.
 // On narrow screens only one of the two is visible and the Back button returns to the list.
 import { h, icon, clear, avatar, listStamp } from '../dom.js';
-import { S, on, convsSorted, acceptRequest, declineRequest, cancelRequest } from '../store.js';
+import { S, on, convsSorted, acceptRequest, declineRequest, cancelRequest, isTyping } from '../store.js';
 import { plainError } from '../api.js';
 import { menu, toast, busy } from '../ui.js';
 import { openConv, openSettings } from '../router.js';
@@ -80,7 +80,9 @@ export function mountShell(root, { onLock, onSignOut }) {
         h('span', { class: 'conv-av' }, peerAvatar(c), online ? h('span', { class: 'dot-online', 'aria-hidden': 'true' }) : null),
         h('span', { class: 'conv-main' },
           h('span', { class: 'conv-top' }, h('span', { class: 'conv-name' }, name), h('span', { class: 'conv-time' }, listStamp(c.lastAt))),
-          h('span', { class: 'conv-bottom' }, h('span', { class: 'conv-preview' }, c.preview || 'No messages yet'),
+          h('span', { class: 'conv-bottom' }, isTyping(c.id)
+            ? h('span', { class: 'conv-preview typing-line' }, 'typing', h('span', { class: 'typing-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')))
+            : h('span', { class: 'conv-preview' }, c.preview || 'No messages yet'),
             unread ? h('span', { class: 'badge', 'aria-hidden': 'true' }, String(unread)) : null)));
       list.append(h('li', null, btn));
     }
@@ -170,6 +172,7 @@ export function mountShell(root, { onLock, onSignOut }) {
     on('convs', refresh),
     on('requests', () => { renderRequests(); renderSideStart(); }),
     on('presence', renderList),
+    on('typing', renderList),
     on('route', () => { renderList(); renderPane(); }),
     on('me', () => { renderFooter(); renderList(); })
   ];

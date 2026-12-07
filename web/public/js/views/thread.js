@@ -1,7 +1,7 @@
 // The conversation: message list, composer, header with safety number and clear history.
 import * as C from '../crypto.js';
 import { h, icon, avatar, clear, append, fmtTime, dayKey, dayLabel } from '../dom.js';
-import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf } from '../store.js';
+import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf, isTyping, sendTyping } from '../store.js';
 import { help, menu, confirmDialog, toast, openDialog } from '../ui.js';
 import { get, plainError } from '../api.js';
 import { messageContent, progressLine, firstUrl, codeBlock } from './content.js';
@@ -32,6 +32,15 @@ export function createMessageList(convId, { compact = false } = {}) {
   });
   // Pictures arrive after the bubble is drawn: keep the newest message in view while they load.
   el.addEventListener('load', () => { if (stick) el.scrollTop = el.scrollHeight; }, true);
+  // The list gets shorter when the keyboard opens, photos are chosen, or the message box grows: stay at the bottom.
+  if ('ResizeObserver' in window) {
+    let lastH = 0;
+    new ResizeObserver(() => {
+      const hgt = el.clientHeight;
+      if (hgt !== lastH && stick) el.scrollTop = el.scrollHeight;
+      lastH = hgt;
+    }).observe(el);
+  }
 
   function systemLine(m) {
     const who = m.sender === S.me.username ? 'You' : m.sender;
@@ -182,7 +191,7 @@ export function createComposer(convId, { compact = false } = {}) {
   });
   // While typing on a phone, the + glides away so the message box gets the whole width; a small arrow brings it back.
   const plusWrap = h('span', { class: 'composer-plus-wrap' }, plus);
-  const expand = h('button', { type: 'button', class: 'composer-expand', 'aria-label': 'Show the button to add a photo, video or code', tabindex: '-1' }, icon('chevron', 18));
+  const expand = h('button', { type: 'button', class: 'composer-expand', 'aria-label': 'Show more buttons', tabindex: '-1' }, icon('chevron', 18));
   let keepPlus = false;
   const form = h('form', { class: 'composer empty' + (compact ? ' compact' : '') },
     h('div', { class: 'composer-extras' }, tray, previewBox),
@@ -297,14 +306,25 @@ export function createComposer(convId, { compact = false } = {}) {
     }).catch(() => { /* no preview for this link: the text goes as it is */ });
   }
 
+  // "is typing": at most one signal every 3 s while there is text, and "stopped" when it is sent or cleared.
+  let typingSentAt = 0;
+  const typingStop = () => { if (typingSentAt) { sendTyping(convId, true); typingSentAt = 0; } };
+  area.addEventListener('blur', () => { if (!area.value.trim()) typingStop(); });
   area.addEventListener('input', () => {
+    if (area.value.trim()) {
+      if (Date.now() - typingSentAt > 3000) { sendTyping(convId); typingSentAt = Date.now(); }
+    } else typingStop();
     grow();
     syncState();
     clearTimeout(previewTimer);
     previewTimer = setTimeout(checkLink, 700);
   });
+  // On a phone, Enter is a new line (like Telegram and WhatsApp) and the round button sends; on a computer Enter sends
+  // and Shift+Enter is a new line.
+  const touchFirst = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  if (touchFirst) area.setAttribute('enterkeyhint', 'enter');
   area.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touchFirst) { e.preventDefault(); form.requestSubmit(); }
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -322,6 +342,7 @@ export function createComposer(convId, { compact = false } = {}) {
     area.value = '';
     grow();
     keepPlus = false;
+    typingStop();
     if (typingNow) area.focus({ preventScroll: true }); // the keyboard stays up for the next message
     syncState();
     sendBtn.classList.remove('sent'); void sendBtn.offsetWidth; sendBtn.classList.add('sent'); // a little "whoosh"
@@ -345,7 +366,14 @@ export function createThread(convId) {
   const headAv = h('span', { class: 'conv-av' }, peerAvatar(conv), dot);
   const trust = h('span', { class: 'trust' });
   const chip = h('button', { type: 'button', class: 'trust-btn', 'aria-expanded': 'false', title: 'Safety number' }, trust);
-  const titleBox = h('div', { class: 'thread-title' }, h('h1', null, name), h('div', { class: 'thread-sub' }, presence, chip));
+  const typingLine = h('span', { class: 'typing-line', hidden: true }, 'typing', h('span', { class: 'typing-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')));
+  const titleBox = h('div', { class: 'thread-title' }, h('h1', null, name), h('div', { class: 'thread-sub' }, typingLine, presence, chip));
+  function renderTyping() { // takes the place of the status line, so nothing moves
+    const on = isTyping(convId);
+    typingLine.hidden = !on;
+    chip.hidden = on;
+    presence.hidden = on;
+  }
   const panel = h('section', { class: 'safety', 'aria-label': 'Safety number', hidden: true });
   let panelOpen = false;
   let numberToken = 0;
@@ -448,8 +476,10 @@ export function createThread(convId) {
       if (d && d.type === 'verify') { renderHead(); if (panelOpen) renderPanel(); }
       if (d && d.type === 'avatar') headAv.replaceChildren(peerAvatar(conv), dot);
     }),
-    on('presence', renderHead)
+    on('presence', renderHead),
+    on('typing', (id) => { if (id === convId) renderTyping(); })
   ];
+  renderTyping();
   if (peerStatus(conv) === 'changed') togglePanel(true);
 
   const r = rec(convId);

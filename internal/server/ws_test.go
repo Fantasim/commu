@@ -149,3 +149,35 @@ func TestRevokedSessionIsKicked(t *testing.T) {
 		t.Fatalf("cannot revoke the current session through this route, got %d", code)
 	}
 }
+
+func TestTypingIsRelayedToThePeerOnly(t *testing.T) {
+	e := newEnv(t)
+	a := e.register("alice", e.operatorInvite())
+	b := e.register("bobby", e.operatorInvite())
+	c := e.register("carol", e.operatorInvite())
+	conv := befriend(t, a, b)
+	wa, wb, wc := a.dial(t), b.dial(t), c.dial(t)
+	_ = wa
+	send(t, wa, map[string]any{"t": "typing", "conv": conv})
+	ev := readUntil(t, wb, "typing")
+	if ev["from"] != "alice" || ev["conv"] != conv || ev["stop"] != nil {
+		t.Fatalf("typing: %v", ev)
+	}
+	send(t, wa, map[string]any{"t": "typing", "conv": conv, "stop": true})
+	if ev := readUntil(t, wb, "typing"); ev["stop"] != true {
+		t.Fatalf("stop: %v", ev)
+	}
+	// carol is not in that conversation: her typing goes nowhere, and she hears nothing.
+	send(t, wc, map[string]any{"t": "typing", "conv": conv})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	for {
+		_, data, err := wc.Read(ctx)
+		if err != nil {
+			break // nothing for carol
+		}
+		if strings.Contains(string(data), `"typing"`) {
+			t.Fatalf("carol must not get typing events: %s", data)
+		}
+	}
+}

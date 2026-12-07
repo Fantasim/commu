@@ -19,6 +19,7 @@ export const S = {
   route: { name: 'chat', conv: null },
   viewing: null,       // conversation id currently on screen (thread or in-call chat)
   myAvatar: null,      // { id, key } of my profile picture (PROTOCOL.md 4.3)
+  typing: new Map(),   // conversation id -> timer: the peer is typing right now
 };
 
 const bus = new EventTarget();
@@ -36,6 +37,8 @@ export function resetState() {
   S.route = { name: 'chat', conv: null };
   S.viewing = null;
   S.myAvatar = null;
+  for (const t of S.typing.values()) clearTimeout(t);
+  S.typing.clear();
   document.title = 'Commu';
 }
 
@@ -495,6 +498,23 @@ export async function acceptRequest(id) {
   return S.convs.get(conv.id);
 }
 
+/* ---------- "is typing" (PROTOCOL.md 7): over after 6 s without news, or when their message arrives ---------- */
+
+export const isTyping = (convId) => S.typing.has(convId);
+
+function setTyping(convId, on) {
+  const was = S.typing.has(convId);
+  clearTimeout(S.typing.get(convId));
+  if (on) S.typing.set(convId, setTimeout(() => setTyping(convId, false), 6000));
+  else S.typing.delete(convId);
+  if (was !== on) emit('typing', convId);
+}
+
+/** Tells the peer I am typing (or stopped). Callers throttle; nothing happens when the socket is down. */
+export function sendTyping(convId, stop = false) {
+  socket.send(stop ? { t: 'typing', conv: convId, stop: true } : { t: 'typing', conv: convId });
+}
+
 /* ---------- live events ---------- */
 
 async function ensureConv(id) {
@@ -517,7 +537,7 @@ async function onMsg(ev) {
   }
   const fresh = r.loaded ? insert(r, m) : !r.list.some((x) => x.id === m.id);
   setLast(conv, m);
-  if (!mine) ackDelivered(conv, m.id);
+  if (!mine) { ackDelivered(conv, m.id); setTyping(conv.id, false); }
   if (!mine && fresh) play('received');
   if (!mine && fresh) {
     if (isViewing(conv.id)) { emit('conv:' + conv.id, { type: 'messages', incoming: true }); markRead(conv.id); return; }
@@ -589,6 +609,7 @@ export function startLive() {
           toast((ev.by || 'Your friend') + ' opened your invitation. You can chat now.');
           break;
         case 'receipt': onReceipt(ev); break;
+        case 'typing': if (S.convs.has(ev.conv)) setTyping(ev.conv, !ev.stop); break;
         case 'avatar': { // the peer's picture changed (or was removed)
           const conv = S.convs.get(ev.conv);
           if (conv) {
