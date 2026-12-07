@@ -83,7 +83,7 @@ convKey  = HKDF(shared, salt = utf8(convId), info = "commu/v1/conv")   -> AES-GC
 Message plaintext is UTF-8 JSON, one of (unknown `t` values are shown as "not supported yet"):
 
 ```
-{"t":"text",  "body":"...", "preview"?: {url, title, desc, site, img?: att}}   link preview, see 4.2
+{"t":"text",  "body":"...", "preview"?: preview}                              link preview, see 4.2
 {"t":"media", "body"?:"caption", "items":[att, ...]}                          1 to 10 photos/videos, see 4.1
 {"t":"code",  "lang":"python", "body":"..."}                                  a code snippet
 ```
@@ -122,7 +122,17 @@ message are deleted after 24 hours.
 When the sender's message contains a link, their browser asks the server for a preview (`GET /api/preview`, 6.3).
 The server fetches the page itself (never a private, loopback or link-local address; 3 redirects at most; HTML only;
 512 KiB; picture at most 2 MiB) and returns title, description, site and picture. The sender's browser redraws the
-picture as a small thumbnail, encrypts it as an attachment and puts the preview inside the encrypted message. So the
+picture as a small thumbnail, encrypts it as an attachment and puts the preview inside the encrypted message:
+
+```
+preview = {url, title, desc, site, kind: "link"|"video"|"post", large?: bool, author?, handle?, text?, date?,
+           img?: att, imgs?: [att, ...up to 3], embed?: {p: "youtube", id: <11 chars>}}
+```
+
+YouTube and X do not give their pages to servers, so the server asks their own feeds instead (YouTube oEmbed and
+thumbnails, the X tweet feed, else X oEmbed), and any site's oEmbed link when its page lacks a title or picture. A
+`youtube` embed is played inside the chat only when the reader taps it, from `www.youtube-nocookie.com` (the only
+frame the CSP allows); until then nothing is loaded from YouTube. So the
 server learns which link the **sender** previewed (not who it was sent to, not the message); the reader's browser
 makes no request to the linked site until the link is opened. Links open in a new tab with no referrer.
 
@@ -217,7 +227,7 @@ messages have empty `iv`/`ct`).
 | `POST /api/conversations/{id}/messages` | `{iv,ct,att?:[id]}` (ct ≤ 48 KiB, ≤ 30 attachment ids: the caller's own, unlinked uploads in this conversation) | `201 {id,at}`. `400 bad_attachment` |
 | `POST /api/conversations/{id}/attachments` | raw encrypted bytes, `Content-Type: application/octet-stream`, ≤ 100 MB | `201 {id}`. `413 too_large`, `507 storage_full` (each member holds at most 4 GB of files) |
 | `GET /api/attachments/{id}` | | the encrypted bytes (members of its conversation only, else `404`), cacheable: they never change |
-| `GET /api/preview?url=` | | `{url,title,description,site,image?:b64,image_type?}` (4.2). `400 bad_link`, `422 no_preview`, `429 slow_down` (60 per hour per member) |
+| `GET /api/preview?url=` | | `{url,title,description,site,kind,large,author?,handle?,text?,published?,image?:b64,image_type?,extra?:[{image,image_type}],embed?:{provider,id}}` (4.2). `400 bad_link`, `422 no_preview`, `429 slow_down` (60 per hour per member) |
 | `POST /api/conversations/{id}/read` | `{upto}` | `204`. Reading implies delivery. The peer gets a `receipt` event |
 | `POST /api/conversations/{id}/delivered` | `{upto}` | `204`. Sent by a device as soon as it holds the peer's messages up to `upto`; the peer gets a `receipt` event |
 | `POST /api/conversations/{id}/clear` | | `204`. Deletes every message and file for both people, leaves one `clear` marker |

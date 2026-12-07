@@ -105,15 +105,70 @@ export function lazyImage(ref, alt, cls = '') {
   return img;
 }
 
+const postDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** Tap to play a YouTube video inside the chat. Nothing is loaded from YouTube before the tap. */
+function youtubePlayer(p, href) {
+  const box = h('div', { class: 'embed-media' },
+    p.img ? lazyImage(p.img, '', 'embed-img') : h('div', { class: 'embed-img empty' }),
+    h('span', { class: 'embed-play' }, icon('play', 34)));
+  const play = h('button', { type: 'button', class: 'embed-btn', 'aria-label': 'Play the video here: ' + (p.title || 'YouTube video') }, box);
+  play.addEventListener('click', () => {
+    const frame = h('iframe', {
+      class: 'embed-frame', title: p.title || 'YouTube video', allowfullscreen: true,
+      allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+      referrerpolicy: 'strict-origin-when-cross-origin', // YouTube refuses to play without knowing the site
+      sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups',
+      src: 'https://www.youtube-nocookie.com/embed/' + p.embed.id + '?autoplay=1&rel=0&modestbranding=1'
+    });
+    play.replaceWith(frame);
+  });
+  return h('div', { class: 'embed-wrap' }, play,
+    h('p', { class: 'embed-note' }, 'Plays from YouTube when you tap it. ', h('a', { href, target: '_blank', rel: 'noopener noreferrer nofollow' }, 'Open on YouTube')));
+}
+
 function previewCard(p) {
   const href = safeHref(p.url);
   if (!href) return null;
   let host = '';
-  try { host = new URL(href).host; } catch (e) { host = ''; }
+  try { host = new URL(href).host.replace(/^www\./, ''); } catch (e) { host = ''; }
+  const site = p.site || host;
+  const titleLink = (text) => h('a', { class: 'card-title', href, target: '_blank', rel: 'noopener noreferrer nofollow' }, text);
+
+  if (p.kind === 'post') { // a post on X (or similar): author, full text, photos, date
+    const pics = [p.img, ...(p.imgs || [])].filter(Boolean);
+    return h('div', { class: 'link-card rich post' },
+      h('div', { class: 'post-head' },
+        h('span', { class: 'post-who' }, h('strong', null, p.author || site), p.handle ? h('span', { class: 'muted' }, ' ' + p.handle) : null),
+        h('span', { class: 'post-site' }, site)),
+      p.text ? h('p', { class: 'post-text' }, linkify(p.text)) : (p.desc ? h('p', { class: 'post-text' }, p.desc) : null),
+      pics.length ? h('a', { class: 'post-pics n' + Math.min(pics.length, 4), href, target: '_blank', rel: 'noopener noreferrer nofollow', 'aria-label': 'Open the post' },
+        pics.map((r) => lazyImage(r, ''))) : null,
+      h('div', { class: 'post-foot' },
+        p.date && !isNaN(Date.parse(p.date)) ? h('span', { class: 'muted' }, postDate.format(new Date(p.date))) : null,
+        h('a', { href, target: '_blank', rel: 'noopener noreferrer nofollow' }, 'Open on ' + site)));
+  }
+
+  if (p.kind === 'video' && p.embed) { // YouTube: big picture, play inside the chat on tap
+    return h('div', { class: 'link-card rich video' }, youtubePlayer(p, href),
+      h('div', { class: 'card-body' },
+        h('span', { class: 'card-site' }, [site, p.author].filter(Boolean).join(' · ')),
+        p.title ? titleLink(p.title) : null));
+  }
+
+  if ((p.large || p.kind === 'video') && p.img) { // a big picture on top
+    return h('a', { class: 'link-card rich large' + (p.kind === 'video' ? ' video' : ''), href, target: '_blank', rel: 'noopener noreferrer nofollow' },
+      h('span', { class: 'embed-media' }, lazyImage(p.img, '', 'embed-img'), p.kind === 'video' ? h('span', { class: 'embed-play' }, icon('play', 34)) : null),
+      h('span', { class: 'card-body' },
+        h('span', { class: 'card-site' }, [site, p.author].filter(Boolean).join(' · ')),
+        p.title ? h('strong', { class: 'card-title' }, p.title) : null,
+        p.desc ? h('span', { class: 'link-card-desc' }, p.desc) : null));
+  }
+
   return h('a', { class: 'link-card', href, target: '_blank', rel: 'noopener noreferrer nofollow' },
     p.img ? lazyImage(p.img, '', 'link-card-img') : null,
     h('span', { class: 'link-card-text' },
-      h('span', { class: 'link-card-site' }, p.site || host),
+      h('span', { class: 'link-card-site' }, site),
       p.title ? h('strong', { class: 'link-card-title' }, p.title) : null,
       p.desc ? h('span', { class: 'link-card-desc' }, p.desc) : null));
 }

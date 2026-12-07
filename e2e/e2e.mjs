@@ -361,22 +361,27 @@ await step('photo + video: made smaller in the browser, encrypted, shown in a gr
   // Viewer: the photo is at most 2048 px wide now; Next shows the video.
   await tiles.first().click();
   const viewer = b.getByRole('dialog', { name: 'Photos and videos' });
-  await viewer.locator('img.viewer-media').waitFor(T);
-  const w = await viewer.locator('img.viewer-media').evaluate((i) => new Promise((r) => (i.complete ? r(i.naturalWidth) : (i.onload = () => r(i.naturalWidth)))));
+  await viewer.locator('img.vw-media').waitFor(T);
+  const w = await viewer.locator('img.vw-media').evaluate((i) => new Promise((r) => (i.complete ? r(i.naturalWidth) : (i.onload = () => r(i.naturalWidth)))));
   if (!(w > 0 && w <= 2048)) throw new Error('photo must be resized to 2048 px at most, got ' + w);
-  await viewer.getByText('1 of 2').waitFor(T);
+  await viewer.getByText('1 / 2').waitFor(T);
+  if (await viewer.locator('.vw-strip .vw-thumb').count() !== 2) throw new Error('the strip shows every photo and video');
   await shot(b, '19-viewer.png');
   await viewer.getByRole('button', { name: 'Next' }).click();
-  await viewer.locator('video.viewer-media').waitFor(T);
-  const vw = await viewer.locator('video.viewer-media').evaluate((v) => new Promise((r) => (v.videoWidth ? r(v.videoWidth) : (v.onloadedmetadata = () => r(v.videoWidth)))));
+  await viewer.locator('video.vw-media').waitFor(T);
+  const vw = await viewer.locator('video.vw-media').evaluate((v) => new Promise((r) => (v.videoWidth ? r(v.videoWidth) : (v.onloadedmetadata = () => r(v.videoWidth)))));
   if (!(vw > 0 && vw <= 1280)) throw new Error('video must be made smaller (<= 1280 px), got ' + vw);
   await b.keyboard.press('Escape');
   // Gallery from the conversation menu.
   await b.getByRole('button', { name: 'More options for this conversation' }).click();
-  await b.getByRole('menuitem', { name: 'Photos and videos' }).click();
-  const gal = b.getByRole('dialog', { name: 'Photos and videos' });
-  await gal.locator('.gallery-grid .media-tile').nth(1).waitFor(T);
+  await b.getByRole('menuitem', { name: 'Photos, videos and links' }).click();
+  const gal = b.getByRole('dialog', { name: 'Media with alice' });
+  await gal.locator('.mp-grid .mp-tile').nth(1).waitFor(T);
   await shot(b, '20-gallery.png');
+  await gal.getByRole('tab', { name: /Videos/ }).click();
+  if (await gal.locator('.mp-grid .mp-tile').count() !== 1) throw new Error('the Videos tab shows only the video');
+  await gal.getByRole('tab', { name: /Photos/ }).click();
+  if (await gal.locator('.mp-grid .mp-tile').count() !== 1) throw new Error('the Photos tab shows only the photo');
   await b.keyboard.press('Escape');
   if (REMOTE) return;
   // On the server: four files (two pictures, two thumbnails), all ciphertext, linked to the message.

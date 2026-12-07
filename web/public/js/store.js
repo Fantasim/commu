@@ -74,7 +74,15 @@ export function readPayload(obj) {
     const out = { type: 'text', text: str(obj.body, 40000) };
     const p = obj.preview;
     const url = p && safeUrl(p.url);
-    if (url) out.preview = { url, title: str(p.title, 200), desc: str(p.desc, 300), site: str(p.site, 80), img: cleanRef(p.img) };
+    if (url) {
+      out.preview = {
+        url, title: str(p.title, 200), desc: str(p.desc, 300), site: str(p.site, 80), img: cleanRef(p.img),
+        kind: ['video', 'post'].includes(p.kind) ? p.kind : 'link', large: p.large === true,
+        author: str(p.author, 100), handle: str(p.handle, 60), text: str(p.text, 1000), date: str(p.date, 40),
+        imgs: Array.isArray(p.imgs) ? p.imgs.slice(0, 3).map(cleanRef).filter(Boolean) : [],
+        embed: p.embed && p.embed.p === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(p.embed.id) ? { p: 'youtube', id: p.embed.id } : null
+      };
+    }
     return out;
   }
   if (obj.t === 'media' && Array.isArray(obj.items)) {
@@ -283,14 +291,25 @@ async function buildPayload(convId, draft, tmp, update) {
     const obj = { t: 'text', body: draft.text };
     const p = draft.preview;
     if (p && p.url) {
-      obj.preview = { url: p.url, title: p.title || '', desc: p.desc || '', site: p.site || '' };
-      if (p.image) {
+      obj.preview = { url: p.url, title: p.title || '', desc: p.desc || '', site: p.site || '', kind: p.kind || 'link' };
+      for (const k of ['author', 'handle', 'text', 'date']) if (p[k]) obj.preview[k] = p[k];
+      if (p.large) obj.preview.large = true;
+      if (p.embed) obj.preview.embed = { p: 'youtube', id: p.embed.id };
+      // Pictures are redrawn here (never sent as they came from the web), encrypted and uploaded like photos.
+      const pics = [p.image, ...(p.extra || [])].filter(Boolean).slice(0, 4);
+      const refs = [];
+      for (let i = 0; i < pics.length; i++) {
         try {
-          const t = await prepareThumb(p.image);
-          const ref = await up(t.blob, 'Sending...', 0, 1);
-          obj.preview.img = { id: ref.id, key: ref.key, mime: t.mime, w: t.w, h: t.h };
-        } catch (e) { /* the preview goes without its picture */ }
+          const t = await prepareThumb(pics[i], p.large || i > 0 ? 1000 : 600);
+          const ref = await up(t.blob, 'Sending...', i / pics.length, 1 / pics.length);
+          refs.push({ id: ref.id, key: ref.key, mime: t.mime, w: t.w, h: t.h, main: i === 0 });
+        } catch (e) { /* that picture is left out */ }
       }
+      const main = refs.find((r) => r.main);
+      if (main) { delete main.main; obj.preview.img = main; }
+      const more = refs.filter((r) => r.main === false).map((r) => { delete r.main; return r; });
+      if (more.length) obj.preview.imgs = more;
+      if (!main) delete obj.preview.large;
     }
     return { obj, att };
   }

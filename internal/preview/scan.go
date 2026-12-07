@@ -24,6 +24,11 @@ var wantedMeta = map[string]bool{
 	"twitter:description": true,
 	"twitter:image":       true,
 	"twitter:image:src":   true,
+	"twitter:card":        true,
+	"og:type":             true,
+	"og:image:width":      true,
+	"article:author":      true,
+	"author":              true,
 	"description":         true,
 }
 
@@ -32,6 +37,7 @@ type headInfo struct {
 	title    string
 	hasTitle bool
 	meta     map[string]string
+	oembed   string // href of the first <link rel="alternate" type="application/json+oembed">
 }
 
 // first returns the first non-empty cleaned value among keys.
@@ -112,6 +118,8 @@ func scanHead(doc []byte) headInfo {
 				return h
 			case "meta":
 				h.addMeta(a)
+			case "link":
+				h.addLink(a)
 			case "title", "script", "style", "template", "textarea":
 				closing := append([]byte("</"), name...)
 				e := bytes.Index(lower[i:], closing)
@@ -145,11 +153,37 @@ func (h *headInfo) addMeta(a attrs) {
 	}
 }
 
+// addLink keeps the first JSON oEmbed discovery link.
+func (h *headInfo) addLink(a attrs) {
+	if h.oembed != "" || strings.TrimSpace(a.href) == "" {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(a.typ), "application/json+oembed") {
+		return
+	}
+	for _, r := range strings.Fields(strings.ToLower(a.rel)) {
+		if r == "alternate" {
+			h.oembed = a.href
+			return
+		}
+	}
+}
+
+// oembedURL returns the raw oEmbed discovery link, unescaped and trimmed.
+func (h *headInfo) oembedURL() string {
+	if len(h.oembed) > maxURLLen*2 {
+		return ""
+	}
+	return strings.TrimSpace(html.UnescapeString(h.oembed))
+}
+
 // attrs holds the attributes the scanner cares about, raw and from the original bytes.
 type attrs struct {
 	property, name, content string
+	rel, typ, href          string
 	hasProperty, hasName    bool
 	hasContent              bool
+	hasRel, hasType, hasRef bool
 }
 
 // tagName reads a tag name starting at i in the lowered document.
@@ -231,6 +265,18 @@ func scanAttrs(doc, lower []byte, i int) (attrs, int) {
 		case "content":
 			if !a.hasContent {
 				a.content, a.hasContent = rawField(val), true
+			}
+		case "rel":
+			if !a.hasRel {
+				a.rel, a.hasRel = rawField(val), true
+			}
+		case "type":
+			if !a.hasType {
+				a.typ, a.hasType = rawField(val), true
+			}
+		case "href":
+			if !a.hasRef {
+				a.href, a.hasRef = rawField(val), true
 			}
 		}
 	}
@@ -315,6 +361,47 @@ func clean(raw string, max int) string {
 			b.WriteByte(' ')
 		}
 		space = false
+		b.WriteRune(r)
+	}
+	return truncate(b.String(), max)
+}
+
+// cleanText is clean for multi-line text that is already unescaped (a post body): line
+// breaks are kept (at most one blank line in a row), other whitespace and control
+// characters collapse to one space, direction overrides are dropped.
+func cleanText(s string, max int) string {
+	if s == "" {
+		return ""
+	}
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "�")
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	space, newlines := false, 0
+	for _, r := range s {
+		switch {
+		case isBidiControl(r):
+			continue
+		case r == '\n' || r == ' ' || r == ' ':
+			newlines++
+			space = false
+			continue
+		case r == '\r':
+			continue
+		case unicode.IsSpace(r) || unicode.IsControl(r):
+			space = true
+			continue
+		}
+		if b.Len() > 0 {
+			switch {
+			case newlines > 0:
+				b.WriteString(strings.Repeat("\n", min(newlines, 2)))
+			case space:
+				b.WriteByte(' ')
+			}
+		}
+		space, newlines = false, 0
 		b.WriteRune(r)
 	}
 	return truncate(b.String(), max)

@@ -233,7 +233,8 @@ export function createComposer(convId, { compact = false } = {}) {
       prepareThumb(preview.image, 160).then((t) => { img.src = URL.createObjectURL(t.blob); img.hidden = false; }).catch(() => {});
     }
     previewBox.append(img, h('div', { class: 'compose-preview-text' },
-      h('strong', null, preview.title || preview.site || preview.url), h('span', { class: 'muted' }, preview.site || '')), x);
+      h('strong', null, preview.title || (preview.author ? preview.author + ' on ' + preview.site : '') || preview.site || preview.url),
+      h('span', { class: 'muted' }, [preview.site, preview.author && preview.kind !== 'post' ? preview.author : ''].filter(Boolean).join(' · '))), x);
   }
   function checkLink() {
     const url = files.length ? '' : firstUrl(area.value);
@@ -242,9 +243,13 @@ export function createComposer(convId, { compact = false } = {}) {
     previewFor = url;
     get('/api/preview?url=' + encodeURIComponent(url)).then((p) => {
       if (previewFor !== url) return;
-      let image = null;
-      if (p.image) { const bin = atob(p.image); image = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) image[i] = bin.charCodeAt(i); }
-      preview = { url, title: p.title || '', desc: p.description || '', site: p.site || '', image };
+      const bytes = (b64) => { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+      preview = {
+        url, title: p.title || '', desc: p.description || '', site: p.site || '', kind: p.kind || 'link', large: !!p.large,
+        author: p.author || '', handle: p.handle || '', text: p.text || '', date: p.published || '',
+        image: p.image ? bytes(p.image) : null, extra: (p.extra || []).slice(0, 3).map((x) => bytes(x.image)),
+        embed: p.embed && p.embed.provider === 'youtube' ? { id: p.embed.id } : null
+      };
       renderPreview();
     }).catch(() => { /* no preview for this link: the text goes as it is */ });
   }
@@ -357,7 +362,7 @@ export function createThread(convId) {
   const more = menu({
     label: 'More', ariaLabel: 'More options for this conversation',
     items: [
-      { label: 'Photos and videos', icon: 'gallery', onSelect: () => openGallery(convId) },
+      { label: 'Photos, videos and links', icon: 'gallery', onSelect: () => openGallery(convId) },
       { label: 'Send code', icon: 'code', onSelect: () => openCodeDialog(convId) },
       { label: 'Safety number', icon: 'shield', onSelect: () => togglePanel(true) },
       { label: 'Text size', icon: 'text', submenu: sizeItems },
