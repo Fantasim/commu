@@ -99,6 +99,7 @@ func serve() error {
 		return fmt.Errorf("frontend files: %w", err)
 	}
 	srv := server.New(cfg, st, static, log)
+	srv.Version = version
 
 	if cfg.TurnEnable {
 		t, err := turnsrv.Start(cfg)

@@ -819,3 +819,8 @@ dialog.viewer-fs::backdrop { background: transparent; animation: none; }
 /* pictures fade in when they arrive instead of popping */
 .media-tile img, .mp-tile img, .vw-thumb img, .link-card img, .post-pics img { transition: opacity .25s ease-out; }
 .media-tile img:not([src]), .mp-tile img:not([src]), .vw-thumb img:not([src]) { opacity: 0; }
+
+/* ---------- "Commu was updated" ---------- */
+.update-bar { position: fixed; z-index: 950; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: .9rem; padding: .55rem .6rem .55rem 1rem; border-radius: 2rem; background: var(--pop);
+  border: 1px solid var(--mint); box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .55); animation: toast-in .24s var(--ease-out); }

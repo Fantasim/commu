@@ -37,6 +37,9 @@ type Server struct {
 	prevLim *limiter
 	preview *preview.Fetcher
 
+	// Version of the running build, given to pages so an open app can tell it is out of date and reload.
+	Version string
+
 	pushKeys      *push.Keys
 	pusher        pushSender        // nil when notifications are off
 	validEndpoint func(string) bool // push.ValidEndpoint; tests swap it

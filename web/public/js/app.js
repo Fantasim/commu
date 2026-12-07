@@ -14,6 +14,8 @@ import { hangup } from './calls.js';
 import { openConv } from './router.js';
 import { refreshPush } from './notify.js';
 import { loadMyAvatar, wrapMissing } from './profile.js';
+import { setLoadedVersion, checkForUpdate } from './update.js';
+import * as socketEvents from './ws.js';
 
 const root = document.getElementById('root');
 let shell = null;
@@ -173,6 +175,7 @@ async function boot() {
   if (join) stripHash();
   let st;
   try { st = await get('/api/state'); } catch (e) { showOffline(e); return; }
+  setLoadedVersion(st.version);
   if (device) {
     const id = st.user ? await loadIdentity() : null;
     if (id && id.username === st.user.username && id.priv) toast('This device is already signed in as ' + st.user.username + '.');
@@ -220,6 +223,9 @@ if ('serviceWorker' in navigator) {
     if (conv && S.me && S.convs.has(conv)) openConv(conv);
   });
 }
+
+// After a deploy the server restarts and the socket reconnects: a good moment to see if this app is out of date.
+socketEvents.on('open', () => checkForUpdate(true));
 
 onUnauthorized(() => restart('Your session ended. Please sign in again.'));
 on('bye', () => restart('You were signed out on this device.'));

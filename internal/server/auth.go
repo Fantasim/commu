@@ -69,9 +69,10 @@ func validB64(s string, max int) bool {
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	out := struct {
-		Gate bool      `json:"gate"` // always true: there is no site password any more (kept for old cached pages)
-		User *userJSON `json:"user"`
-	}{Gate: true}
+		Gate    bool      `json:"gate"` // always true: there is no site password any more (kept for old cached pages)
+		User    *userJSON `json:"user"`
+		Version string    `json:"version"`
+	}{Gate: true, Version: s.Version}
 	if sess := s.session(r); sess != nil {
 		out.User = &userJSON{ID: sess.UserID, Username: sess.Username}
 	}
