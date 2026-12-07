@@ -34,6 +34,7 @@ type Server struct {
 	hub     *Hub
 	log     *slog.Logger
 	static  fs.FS
+	files   map[string]*staticFile // the frontend in memory, gzipped (static.go); nil = serve from static
 	askLim  *limiter
 	prevLim *limiter
 	gifLim  *limiter
@@ -61,6 +62,11 @@ func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Se
 		validEndpoint: push.ValidEndpoint,
 	}
 	s.initPush()
+	if files, err := loadStatic(static); err != nil {
+		log.Warn("frontend not cached, serving it file by file", "err", err)
+	} else {
+		s.files = files
+	}
 	return s
 }
 
@@ -290,6 +296,23 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(p, "/")
 	if name == "" {
 		name = "index.html"
+	}
+	if s.files != nil {
+		f, ok := s.files[name]
+		if !ok {
+			// Single page app: unknown paths without an extension get the shell.
+			if path.Ext(name) != "" {
+				http.NotFound(w, r)
+				return
+			}
+			name = "index.html"
+			if f, ok = s.files[name]; !ok {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		s.serveStatic(w, r, name, f)
+		return
 	}
 	f, err := s.static.Open(name)
 	if err != nil {

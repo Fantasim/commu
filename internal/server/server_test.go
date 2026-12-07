@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -443,5 +444,65 @@ func TestStickersGetTheirOwnPolicy(t *testing.T) {
 	resp2.Body.Close()
 	if strings.Contains(resp2.Header.Get("Content-Security-Policy"), "unsafe-inline") {
 		t.Fatal("the app itself never allows inline style")
+	}
+}
+
+func TestStaticIsGzippedWithETagsAndPreloads(t *testing.T) {
+	root := fstest.MapFS{
+		"index.html":     {Data: []byte("<html><head><title>x</title></head><body></body></html>")},
+		"app.css":        {Data: []byte(strings.Repeat("body { color: red; }\n", 200))},
+		"js/app.js":      {Data: []byte(strings.Repeat("export const a = 1;\n", 100))},
+		"js/sw.js":       {Data: []byte("self.x = 1;")},
+		"icons/a.png":    {Data: []byte("\x89PNG....")},
+		"stickers/a.svg": {Data: []byte("<svg/>")},
+	}
+	files, err := loadStatic(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{files: files, static: root}
+	get := func(p string, hdr map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", p, nil)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		s.handleStatic(w, req)
+		return w
+	}
+	w := get("/app.css", map[string]string{"Accept-Encoding": "gzip, br"})
+	if w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" || w.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("css not gzipped: %d %v", w.Code, w.Header())
+	}
+	zr, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := io.ReadAll(zr)
+	if string(plain) != string(root["app.css"].Data) {
+		t.Fatal("gzip body differs")
+	}
+	if w2 := get("/app.css", nil); w2.Header().Get("Content-Encoding") != "" || w2.Body.Len() != len(root["app.css"].Data) {
+		t.Fatal("no gzip without Accept-Encoding")
+	}
+	if w3 := get("/app.css", map[string]string{"Accept-Encoding": "gzip;q=0"}); w3.Header().Get("Content-Encoding") != "" {
+		t.Fatal("gzip;q=0 refuses gzip")
+	}
+	etag := w.Header().Get("ETag")
+	if w4 := get("/app.css", map[string]string{"If-None-Match": etag}); w4.Code != 304 || w4.Body.Len() != 0 {
+		t.Fatalf("unchanged file must answer 304: %d", w4.Code)
+	}
+	if w.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(get("/stickers/a.svg", nil).Header().Get("Cache-Control"), "max-age") {
+		t.Fatal("cache policy")
+	}
+	idx := get("/some/route", nil).Body.String()
+	if !strings.Contains(idx, `<link rel="modulepreload" href="/js/app.js">`) || strings.Contains(idx, "js/sw.js") {
+		t.Fatalf("index preloads: %s", idx)
+	}
+	if get("/missing.js", nil).Code != 404 {
+		t.Fatal("missing file")
+	}
+	if ct := get("/js/app.js", nil).Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/javascript") {
+		t.Fatalf("js type: %s", ct)
 	}
 }
