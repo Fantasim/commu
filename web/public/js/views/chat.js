@@ -1,36 +1,70 @@
-// The signed-in shell: conversation list on the left, thread or settings on the right.
+// The signed-in shell: conversation list on the left (requests first), thread, settings or get-started card on the right.
 // On narrow screens only one of the two is visible and the Back button returns to the list.
 import { h, icon, clear, avatar, listStamp } from '../dom.js';
-import { S, on, convsSorted } from '../store.js';
-import { menu } from '../ui.js';
+import { S, on, convsSorted, acceptRequest, declineRequest, cancelRequest } from '../store.js';
+import { plainError } from '../api.js';
+import { menu, toast, busy } from '../ui.js';
 import { openConv, openSettings } from '../router.js';
 import { getTextSize, setTextSize, SIZES } from '../prefs.js';
 import { createThread } from './thread.js';
 import { createSettings } from './settings.js';
 import { createCallBanner } from './call.js';
 import { openNewConversation } from './newconv.js';
+import { createStartCard, startKind } from './start.js';
 
 export function mountShell(root, { onLock, onSignOut }) {
+  const reqBox = h('section', { class: 'requests', 'aria-label': 'Requests', hidden: true });
+  const listTitle = h('h2', { class: 'side-title', hidden: true }, 'Conversations');
   const list = h('ul', { class: 'conv-list', 'aria-label': 'Conversations' });
-  const newBtn = h('button', { type: 'button', class: 'btn btn-primary new-btn', onclick: () => openNewConversation() });
+  const sideStart = h('div', { class: 'side-start only-narrow' });
+  const sideEmpty = h('p', { class: 'side-empty only-wide' }, 'Your conversations will show up here.');
+  const newBtn = h('button', { type: 'button', class: 'btn btn-primary new-btn', onclick: () => openNewConversation() }, icon('plus', 18), h('span', null, 'New'));
   const pane = h('main', { class: 'pane' });
   const banner = createCallBanner();
 
-  function renderNewBtn() {
-    clear(newBtn);
-    newBtn.append(icon('plus', 18), h('span', null, 'New'));
-    const n = S.requests.incoming.length;
-    if (n) newBtn.append(h('span', { class: 'badge', 'aria-label': n + (n === 1 ? ' request waiting' : ' requests waiting') }, String(n)));
+  /* ---------- requests, always at the top ---------- */
+
+  function renderRequests() {
+    clear(reqBox);
+    const inc = S.requests.incoming;
+    const out = S.requests.outgoing;
+    reqBox.hidden = !inc.length && !out.length;
+    if (reqBox.hidden) return;
+    reqBox.append(h('h2', { class: 'side-title' }, 'Requests'));
+    for (const r of inc) {
+      const accept = h('button', { type: 'button', class: 'btn btn-primary small', 'aria-label': 'Accept ' + r.username }, 'Accept');
+      const decline = h('button', { type: 'button', class: 'btn btn-ghost small', 'aria-label': 'Decline ' + r.username }, 'Decline');
+      accept.addEventListener('click', async () => {
+        try {
+          const conv = await busy(accept, 'Accepting...', () => acceptRequest(r.id));
+          openConv(conv.id);
+        } catch (e) { toast(plainError(e), 'error'); }
+      });
+      decline.addEventListener('click', async () => {
+        try { await busy(decline, 'Declining...', () => declineRequest(r.id)); } catch (e) { toast(plainError(e), 'error'); }
+      });
+      reqBox.append(h('div', { class: 'req' },
+        h('div', { class: 'req-who' }, avatar(r.username), h('span', { class: 'req-text' }, h('strong', null, r.username), ' wants to chat')),
+        h('div', { class: 'req-actions' }, accept, decline)));
+    }
+    for (const r of out) {
+      const cancel = h('button', { type: 'button', class: 'btn btn-ghost small', 'aria-label': 'Cancel request to ' + r.username }, 'Cancel');
+      cancel.addEventListener('click', async () => {
+        try { await busy(cancel, 'Cancelling...', () => cancelRequest(r.id)); } catch (e) { toast(plainError(e), 'error'); }
+      });
+      reqBox.append(h('div', { class: 'req wait' },
+        h('div', { class: 'req-who' }, h('span', { class: 'req-icon' }, icon('clock', 20)), h('span', { class: 'req-text' }, 'Waiting for ', h('strong', null, r.username))),
+        h('div', { class: 'req-actions' }, cancel)));
+    }
   }
+
+  /* ---------- conversation list ---------- */
 
   function renderList() {
     clear(list);
     const convs = convsSorted();
-    if (!convs.length) {
-      list.append(h('li', { class: 'list-empty' },
-        h('p', null, 'No conversations yet.'),
-        h('p', { class: 'muted' }, 'Press New to ask a friend to chat.')));
-    }
+    listTitle.hidden = !convs.length;
+    sideEmpty.hidden = convs.length > 0;
     for (const c of convs) {
       const current = S.route.name === 'chat' && S.route.conv === c.id;
       const name = c.peer.username;
@@ -50,12 +84,25 @@ export function mountShell(root, { onLock, onSignOut }) {
     }
   }
 
-  const sizeItems = () => SIZES.map((s) => ({ label: s.label + ' (' + s.short + ')', checked: getTextSize() === s.value, onSelect: () => setTextSize(s.value) }));
+  /* phones show only the sidebar on the list screen, so the get-started card also lives here when there is nothing yet */
+  let sideKind = null;
+  function renderSideStart() {
+    const kind = startKind();
+    const want = kind === 'pick' ? null : kind;
+    if (want === sideKind) return;
+    sideKind = want;
+    clear(sideStart);
+    if (want) sideStart.append(createStartCard(want));
+  }
 
+  /* ---------- menu ---------- */
+
+  const sizeItems = () => SIZES.map((s) => ({ label: s.label + ' (' + s.short + ')', checked: getTextSize() === s.value, onSelect: () => setTextSize(s.value) }));
   function buildMenu() {
     return menu({
       iconName: 'more', ariaLabel: 'Menu', className: 'icon-btn',
       items: [
+        { label: 'Invite a friend', icon: 'userPlus', onSelect: () => openNewConversation({ tab: 'invite' }) },
         { label: 'Settings', icon: 'gear', onSelect: openSettings },
         { label: 'Text size', icon: 'text', submenu: sizeItems() },
         { label: 'How is this private?', icon: 'shield', onSelect: () => window.open('/security.html', '_blank', 'noopener') },
@@ -64,7 +111,6 @@ export function mountShell(root, { onLock, onSignOut }) {
       ]
     });
   }
-
   const menuHost = h('div', { class: 'menu-host' });
   function renderMenu() { clear(menuHost); menuHost.append(buildMenu()); }
   window.addEventListener('commu:textsize', renderMenu);
@@ -73,18 +119,20 @@ export function mountShell(root, { onLock, onSignOut }) {
     h('header', { class: 'side-head' },
       h('div', { class: 'brand' }, h('span', { class: 'brand-mark small' }, icon('lock', 18)), h('span', { class: 'brand-name' }, 'Commu')),
       h('div', { class: 'side-actions' }, newBtn, menuHost)),
-    h('nav', { class: 'side-scroll', 'aria-label': 'Conversations' }, list),
+    h('nav', { class: 'side-scroll', 'aria-label': 'Requests and conversations' }, reqBox, listTitle, list, sideEmpty, sideStart),
     h('footer', { class: 'side-foot' }, icon('lock', 16), h('span', null, 'Signed in as ' + S.me.username)));
 
   const app = h('div', { class: 'app', 'data-view': 'list' }, sidebar, pane);
   clear(root).append(h('div', { class: 'shell' }, banner.el, app));
 
+  /* ---------- the right-hand pane ---------- */
+
   let current = null; // { key, destroy }
 
   function renderPane() {
     const r = S.route;
-    const key = r.name === 'settings' ? 'settings' : r.conv ? 'conv:' + r.conv : 'empty';
-    app.dataset.view = key === 'empty' ? 'list' : 'thread';
+    const key = r.name === 'settings' ? 'settings' : r.conv ? 'conv:' + r.conv : 'empty:' + startKind();
+    app.dataset.view = key.startsWith('empty') ? 'list' : 'thread';
     if (current && current.key === key) return;
     if (current) { current.destroy(); current = null; }
     clear(pane);
@@ -97,39 +145,31 @@ export function mountShell(root, { onLock, onSignOut }) {
       slot.destroy = () => s.destroy();
     } else if (key.startsWith('conv:')) {
       const conv = S.convs.get(r.conv);
-      if (!conv) { current = null; pane.append(emptyPane()); return; }
+      if (!conv) { current = null; pane.append(createStartCard()); return; }
       const t = createThread(conv.id);
       pane.append(t.el);
       slot.destroy = () => t.destroy();
     } else {
-      pane.append(emptyPane());
+      pane.append(h('div', { class: 'pane-scroll start-wrap' }, createStartCard()));
     }
   }
 
-  function emptyPane() {
-    const hasAny = S.convs.size > 0;
-    return h('div', { class: 'empty-pane' },
-      h('span', { class: 'brand-mark big' }, icon('lock', 36)),
-      h('h1', null, hasAny ? 'Pick a conversation' : 'Welcome to Commu'),
-      h('p', { class: 'muted' }, hasAny ? 'Choose a friend on the left to read and write messages.' : 'Ask a friend to chat with the New button. Only the two of you will be able to read what you write.'),
-      h('button', { type: 'button', class: 'btn btn-primary', onclick: () => openNewConversation() }, icon('plus', 18), 'New conversation'));
+  function refresh() {
+    renderList();
+    renderRequests();
+    renderSideStart();
+    renderPane();
   }
 
   const offs = [
-    on('convs', () => {
-      renderList();
-      renderNewBtn();
-      if (!current || current.key === 'empty') { current = null; renderPane(); }
-    }),
-    on('requests', renderNewBtn),
+    on('convs', refresh),
+    on('requests', () => { renderRequests(); renderSideStart(); }),
     on('presence', renderList),
     on('route', () => { renderList(); renderPane(); })
   ];
 
   renderMenu();
-  renderNewBtn();
-  renderList();
-  renderPane();
+  refresh();
 
   return {
     destroy() {

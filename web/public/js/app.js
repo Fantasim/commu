@@ -1,13 +1,14 @@
 // Entry point: decides which screen to show (gate, sign-in, unlock, chat) and wires the pieces together.
-import { get, post, onUnauthorized, plainError } from './api.js';
+import { get, post, onUnauthorized, plainError, ApiError } from './api.js';
 import { loadIdentity, clearIdentity } from './keystore.js';
 import { S, resetState, loadAll, startLive, stopLive, on } from './store.js';
 import { h, clear } from './dom.js';
 import { toast } from './ui.js';
-import { showGate, showAuth, showUnlock } from './views/auth.js';
+import { showGate, showAuth, showUnlock, showBadInvite } from './views/auth.js';
 import { mountShell } from './views/chat.js';
 import { mountCallUi } from './views/call.js';
-import { tokenFromText, redeemLink } from './views/newconv.js';
+import { redeemAndTell } from './views/newconv.js';
+import { parseHash } from './views/connect.js';
 import { hangup } from './calls.js';
 
 const root = document.getElementById('root');
@@ -49,20 +50,60 @@ function showOffline(err) {
     h('button', { type: 'button', class: 'btn btn-primary', onclick: () => boot() }, 'Try again'))));
 }
 
-async function handleContactLink() {
-  const token = tokenFromText(location.hash);
-  if (!token) return;
-  history.replaceState(history.state, '', location.pathname + location.search);
+/* ---------- links: #join=CODE (invite) and #add=TOKEN (contact link) ---------- */
+
+const INVITE_KEY = 'commu.invite';
+const ADD_KEY = 'commu.add';
+let pendingAdd = ''; // contact-link token, kept in memory (and for a reload) until we can redeem it
+
+const keep = (k, v) => { try { sessionStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
+const recall = (k) => { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const forget = (k) => { try { sessionStorage.removeItem(k); } catch (e) { /* nothing */ } };
+const stripHash = () => { if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); };
+
+/** Reads the address bar once. Returns the invite code if the link was an invite. */
+function readHash() {
+  const { join, add } = parseHash(location.hash);
+  if (add) { pendingAdd = add; keep(ADD_KEY, add); stripHash(); }
+  else if (!pendingAdd) pendingAdd = recall(ADD_KEY);
+  return join;
+}
+
+/** Opens the "create your account" screen for an invite code. Returns true when it showed a screen. */
+async function openInvite(code, fromLink) {
   try {
-    await redeemLink(token);
-    toast('Request sent. The chat opens when they accept.');
-  } catch (e) { toast(plainError(e), 'error'); }
+    const r = await post('/api/join', { code });
+    stripHash();
+    const invite = { code, inviter: r.inviter || '' };
+    keep(INVITE_KEY, JSON.stringify(invite));
+    showAuth(root, { mode: 'invite', invite, onSignedIn: start });
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'bad_invite') {
+      stripHash();
+      forget(INVITE_KEY);
+      showBadInvite(root, () => boot());
+      return true;
+    }
+    if (fromLink) { showOffline(e); return true; }
+    return false; // a remembered invite we could not check: fall back to the normal door
+  }
+}
+
+async function redeemPending() {
+  if (!pendingAdd) return;
+  const token = pendingAdd;
+  pendingAdd = '';
+  forget(ADD_KEY);
+  await redeemAndTell(token);
 }
 
 async function start(ctx) {
   S.me = ctx.user;
   S.pub = ctx.pub;
   S.priv = ctx.priv;
+  S.welcome = ctx.connect ? { connect: ctx.connect } : null;
+  forget(INVITE_KEY);
   try {
     await loadAll();
   } catch (e) {
@@ -75,18 +116,40 @@ async function start(ctx) {
   shell = mountShell(root, { onLock: lock, onSignOut: signOut });
   callUi = mountCallUi();
   startLive();
-  handleContactLink();
+  redeemPending();
 }
 
 async function boot() {
+  const join = readHash();
   let st;
   try { st = await get('/api/state'); } catch (e) { showOffline(e); return; }
+  if (!st.user) {
+    let remembered = '';
+    try { remembered = (JSON.parse(recall(INVITE_KEY) || 'null') || {}).code || ''; } catch (e) { remembered = ''; }
+    const code = join || remembered;
+    if (code && await openInvite(code, !!join)) return;
+  } else {
+    forget(INVITE_KEY);
+    if (join) { stripHash(); toast('You already have an account here, so you do not need that invite link.'); }
+  }
   if (!st.gate) { showGate(root, boot); return; }
-  if (!st.user) { showAuth(root, { onSignedIn: start }); return; }
+  if (!st.user) {
+    showAuth(root, {
+      onSignedIn: start,
+      notice: pendingAdd ? 'After you sign in, we will send your request to the person who shared the link with you.' : ''
+    });
+    return;
+  }
   const id = await loadIdentity();
   if (id && id.username === st.user.username && id.priv) { await start({ user: st.user, pub: id.pub, priv: id.priv }); return; }
   showUnlock(root, st.user.username, { onUnlocked: start, onSignOut: signOut });
 }
+
+// A link pasted into a tab that is already open only changes the part after #, so the page does not reload by itself.
+addEventListener('hashchange', () => {
+  const { join, add } = parseHash(location.hash);
+  if (join || add) restart();
+});
 
 onUnauthorized(() => restart('Your session ended. Please sign in again.'));
 on('bye', () => restart('You were signed out on this device.'));

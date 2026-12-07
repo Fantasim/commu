@@ -52,7 +52,8 @@ export function help(text, label = 'What is this?') {
   let hoverTimer = null;
   wrap.addEventListener('mouseenter', () => { clearTimeout(hoverTimer); showTip(btn, tip); });
   wrap.addEventListener('mouseleave', () => { hoverTimer = setTimeout(() => { if (openTip && openTip.tip === tip && document.activeElement !== btn) closeTip(); }, 120); });
-  btn.addEventListener('focus', () => showTip(btn, tip));
+  // Only keyboard focus opens it by itself; a dialog moving focus here when it opens must not cover its own content.
+  btn.addEventListener('focus', () => { if (btn.matches(':focus-visible')) showTip(btn, tip); });
   btn.addEventListener('blur', () => { if (openTip && openTip.tip === tip) closeTip(); });
   btn.addEventListener('click', (e) => {
     e.preventDefault();
@@ -199,7 +200,7 @@ export function openDialog({ title, content, actions = [], dismissable = true, w
   append(body, [content]);
   const head = h('div', { class: 'dlg-head' }, h('h2', { id: titleId }, title));
   if (dismissable) {
-    head.append(h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: () => close() }, icon('close', 20)));
+    head.append(h('button', { type: 'button', class: 'icon-btn dlg-x', 'aria-label': 'Close', onclick: () => close() }, icon('close', 20)));
   }
   const foot = h('div', { class: 'dlg-foot' });
   dlg.append(head);
@@ -215,7 +216,7 @@ export function openDialog({ title, content, actions = [], dismissable = true, w
     if (onClose) onClose(value);
   }
   for (const a of actions) {
-    const b = h('button', { type: 'button', class: 'btn btn-' + (a.kind || 'ghost') }, a.label);
+    const b = h('button', { type: 'button', class: 'btn btn-' + (a.kind || 'ghost'), autofocus: a.autofocus }, a.label);
     b.addEventListener('click', async () => {
       if (a.onClick) await a.onClick(close, b);
       if (!a.keepOpen && a.onClick === undefined) close();
@@ -226,6 +227,11 @@ export function openDialog({ title, content, actions = [], dismissable = true, w
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); if (dismissable) close(); });
   dlg.addEventListener('mousedown', (e) => { if (dismissable && e.target === dlg) close(); });
   document.body.append(dlg);
+  // Initial focus: an explicit autofocus action, else the first real control, never a "?" or the Close button.
+  if (!dlg.querySelector('[autofocus]')) {
+    const first = dlg.querySelector('input:not([type=hidden]), textarea, select, a[href], button:not(.help-btn):not(.dlg-x)');
+    if (first) first.setAttribute('autofocus', '');
+  }
   dlg.showModal();
   return { el: dlg, body, foot, close };
 }
@@ -274,21 +280,36 @@ export function field({ label, type = 'text', value = '', autocomplete = 'off', 
   });
   const lab = h('label', { for: id, class: 'label' }, label);
   const top = h('div', { class: 'label-row' }, lab, helpText ? help(helpText, helpLabel || 'About ' + label.toLowerCase()) : null);
-  return { root: h('div', { class: 'field' }, top, input), input };
+  const wrap = h('div', { class: 'input-wrap' }, input);
+  return { root: h('div', { class: 'field' }, top, wrap), input, wrap };
 }
 
-/** A passphrase field with a show/hide button. */
-export function passwordField(opts) {
+/** A passphrase field with an eye button INSIDE the input (44px target). noun: 'passphrase' or 'password'. */
+export function passwordField({ noun = 'passphrase', ...opts }) {
   const f = field({ ...opts, type: 'password' });
-  const toggle = h('button', { type: 'button', class: 'btn btn-ghost small', 'aria-pressed': 'false' }, 'Show');
+  f.input.classList.add('has-eye');
+  const toggle = h('button', { type: 'button', class: 'eye-btn', 'aria-label': 'Show ' + noun, 'aria-pressed': 'false' }, icon('eye', 22));
   toggle.addEventListener('click', () => {
     const show = f.input.type === 'password';
     f.input.type = show ? 'text' : 'password';
-    toggle.textContent = show ? 'Hide' : 'Show';
+    toggle.setAttribute('aria-label', (show ? 'Hide ' : 'Show ') + noun);
     toggle.setAttribute('aria-pressed', String(show));
+    clear(toggle);
+    toggle.append(icon(show ? 'eyeOff' : 'eye', 22));
   });
-  f.root.append(h('div', { class: 'field-extra' }, toggle));
+  f.wrap.append(toggle);
   return f;
+}
+
+/** A plain message box with one OK button; resolves when it closes. */
+export function infoDialog({ title, message, button = 'OK' }) {
+  return new Promise((resolve) => {
+    openDialog({
+      title, content: h('p', { class: 'lead-text' }, message),
+      actions: [{ label: button, kind: 'primary', onClick: (close) => close() }],
+      onClose: resolve
+    });
+  });
 }
 
 export function errorBox() {

@@ -357,3 +357,68 @@ func TestStaticFallbackAndHeaders(t *testing.T) {
 		t.Fatalf("missing asset should 404, got %d", resp2.StatusCode)
 	}
 }
+
+func TestInviteLinkOpensTheDoorWithoutThePassword(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	if code, _ := e.do(c, "GET", "/api/kdf?username=louis", nil); code != 401 {
+		t.Fatalf("door must be closed first, got %d", code)
+	}
+	if code, _ := e.do(c, "POST", "/api/join", map[string]string{"code": "NOPE-NOPE"}); code != 400 {
+		t.Fatalf("bad code must be refused, got %d", code)
+	}
+	code, body := e.do(c, "POST", "/api/join", map[string]string{"code": e.operatorInvite()})
+	if code != 200 || !strings.Contains(string(body), `"inviter":""`) {
+		t.Fatalf("join with operator invite: %d %s", code, body)
+	}
+	if code, _ := e.do(c, "GET", "/api/kdf?username=louis", nil); code != 200 {
+		t.Fatalf("door must be open after a valid invite, got %d", code)
+	}
+	if code, _ := e.do(c, "GET", "/api/conversations", nil); code != 401 {
+		t.Fatalf("the invite opens the door only, not the app: %d", code)
+	}
+}
+
+func TestJoinLockout(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	for i := 0; i < 10; i++ {
+		e.do(c, "POST", "/api/join", map[string]string{"code": "BAD0-BAD0"})
+	}
+	if code, _ := e.do(c, "POST", "/api/join", map[string]string{"code": e.operatorInvite()}); code != 429 {
+		t.Fatalf("expected lockout after 10 failures, got %d", code)
+	}
+}
+
+func TestMemberInviteBecomesPendingRequestToInviter(t *testing.T) {
+	e := newEnv(t)
+	a := e.register("alice", e.operatorInvite())
+	_, _ = a.do("POST", "/api/invites", nil)
+	_, body := a.do("GET", "/api/invites", nil)
+	var list []store.Invite
+	_ = json.Unmarshal(body, &list)
+
+	c := e.newClient()
+	code, jb := e.do(c, "POST", "/api/join", map[string]string{"code": list[0].Code})
+	if code != 200 || !strings.Contains(string(jb), `"inviter":"alice"`) {
+		t.Fatalf("join: %d %s", code, jb)
+	}
+	pub := make([]byte, 65)
+	pub[0] = 4
+	code, rb := e.do(c, "POST", "/api/register", map[string]any{
+		"invite": list[0].Code, "username": "maya", "kdf": map[string]any{"salt": rnd(16), "iter": 600000},
+		"auth": rnd(32), "pub": b64u.EncodeToString(pub), "wrap_pass": rnd(10), "rk_auth": rnd(32), "wrap_rk": rnd(10),
+	})
+	if code != 201 || !strings.Contains(string(rb), `"connect":"alice"`) {
+		t.Fatalf("register: %d %s", code, rb)
+	}
+	_, body = a.do("GET", "/api/requests", nil)
+	if !strings.Contains(string(body), `"username":"maya"`) {
+		t.Fatalf("alice must see maya's request waiting: %s", body)
+	}
+	// Still her choice: nothing exists until she accepts.
+	_, body = a.do("GET", "/api/conversations", nil)
+	if strings.TrimSpace(string(body)) != "[]" {
+		t.Fatalf("no conversation before accept: %s", body)
+	}
+}

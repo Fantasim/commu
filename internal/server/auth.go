@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"commu/internal/store"
 )
@@ -91,6 +92,34 @@ func (s *Server) handleGate(w http.ResponseWriter, r *http.Request) {
 	s.gateLim.Reset(ip)
 	s.setGate(w)
 	noContent(w)
+}
+
+// handleJoin turns a valid invite code into entry through the door (a short gate cookie), so a friend who follows
+// an invite link never has to know or type the site password. It reveals only who invited them.
+func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
+	key := "join:" + clientIP(r)
+	if s.joinLim.Blocked(key) {
+		apiError(w, http.StatusTooManyRequests, "slow_down", "Too many tries. Please wait a few minutes.")
+		return
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	inviter, err := s.st.InviteInfo(r.Context(), body.Code)
+	if errors.Is(err, store.ErrBadInvite) {
+		s.joinLim.Fail(key)
+		apiError(w, http.StatusBadRequest, "bad_invite", "That invite is not valid any more. Ask your friend for a new one.")
+		return
+	}
+	if err != nil {
+		s.internal(w, "invite info", err)
+		return
+	}
+	s.setGateFor(w, 2*time.Hour)
+	writeJSON(w, http.StatusOK, map[string]string{"inviter": inviter})
 }
 
 // handleKdf returns the client's PBKDF2 parameters. Unknown names get a stable fake salt so names cannot be probed.
@@ -176,7 +205,18 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !s.startSession(w, r, u.ID) {
 		return
 	}
-	writeJSON(w, http.StatusCreated, me(u))
+	s.setGate(w) // they are a member now: the full-length door cookie
+	out := struct {
+		meJSON
+		Connect string `json:"connect,omitempty"` // the inviter, who now holds a pending request from this member
+	}{meJSON: me(u)}
+	if u.ConnectReqID != 0 && u.InvitedBy.Valid {
+		if inviter, err := s.st.UserByID(r.Context(), u.InvitedBy.Int64); err == nil {
+			out.Connect = inviter.Username
+			s.hub.Send(inviter.ID, map[string]any{"t": "request", "id": u.ConnectReqID, "username": u.Username})
+		}
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {

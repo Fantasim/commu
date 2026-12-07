@@ -136,7 +136,7 @@ function showIncoming(c) {
     actions: [
       { label: 'Decline', kind: 'danger', onClick: (close) => { close(); declineIncoming(); } },
       ...(video ? [{ label: 'Answer with voice only', kind: 'ghost', onClick: (close) => { close(); acceptIncoming(false); } }] : []),
-      { label: video ? 'Answer with video' : 'Answer', kind: 'primary', onClick: (close) => { close(); acceptIncoming(true); } }
+      { label: video ? 'Answer with video' : 'Answer', kind: 'primary', autofocus: true, onClick: (close) => { close(); acceptIncoming(true); } }
     ],
     onClose: () => { incoming = null; }
   });

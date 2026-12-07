@@ -1,9 +1,16 @@
-// Gate (site password), sign in, create account, recovery with the recovery key, and unlock.
+// Door (site password), sign in, create account (from an invite link, or with a typed code), forgotten passphrase,
+// unlock, and the "this invite no longer works" screen. No step counters anywhere.
 import * as C from '../crypto.js';
 import { h, icon, clear, copyText, downloadText } from '../dom.js';
 import { get, post, plainError } from '../api.js';
 import { saveIdentity } from '../keystore.js';
 import { field, passwordField, errorBox, busy, help, openDialog, toast } from '../ui.js';
+
+/* ---------- small helpers ---------- */
+
+const LAST_KEY = 'commu.lastuser';
+const lastUser = () => { try { return localStorage.getItem(LAST_KEY) || ''; } catch (e) { return ''; } };
+const rememberUser = (u) => { try { localStorage.setItem(LAST_KEY, u); } catch (e) { /* storage blocked */ } };
 
 function brand() {
   return h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('lock', 22)), h('span', { class: 'brand-name' }, 'Commu'));
@@ -11,7 +18,7 @@ function brand() {
 
 function footer() {
   return h('div', { class: 'auth-foot' },
-    icon('shield', 18), h('span', null, 'The server stores ciphertext only.'),
+    icon('shield', 18), h('span', null, 'Your messages are locked on your device.'),
     h('a', { href: '/security.html', target: '_blank', rel: 'noopener' }, 'How is this private?'));
 }
 
@@ -19,28 +26,42 @@ function shell(...kids) {
   return h('main', { class: 'auth' }, h('div', { class: 'auth-card' }, brand(), ...kids, footer()));
 }
 
-/* ---------- gate ---------- */
+function heading(title, lead, tip) {
+  return h('div', { class: 'stack' },
+    h('h1', { class: 'display' }, title),
+    lead ? h('p', { class: 'lead' }, lead, tip || null) : null);
+}
+
+/* ---------- the door ---------- */
 
 export function showGate(root, onDone) {
-  const pw = passwordField({ label: 'Access password', autocomplete: 'off', placeholder: 'Given to you by the host' });
+  const pw = passwordField({ noun: 'password', label: 'Access password', autocomplete: 'off', placeholder: 'Given to you by the person who runs Commu' });
   const err = errorBox();
-  const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Enter');
+  const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide btn-big' }, 'Continue');
   const form = h('form', { class: 'stack-lg' }, pw.root, err.el, btn);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.set('');
-    if (!pw.input.value) { err.set('Please type the access password.'); return; }
+    if (!pw.input.value) { err.set('Please type the access password.'); pw.input.focus(); return; }
     try {
       await busy(btn, 'Checking...', () => post('/api/gate', { password: pw.input.value }));
       onDone();
     } catch (ex) { err.set(plainError(ex)); pw.input.select(); }
   });
   clear(root).append(shell(
-    h('div', { class: 'stack' },
-      h('h1', { class: 'display' }, 'A private room for a few friends.'),
-      h('p', { class: 'lead' }, 'Enter the access password to continue.', help('This password only opens the door. It does not protect your messages: those are locked separately, on your own device, with keys the server never sees.', 'What is the access password?'))),
-    form));
+    heading('Enter the access password', 'Commu is private. Ask the person who runs it for the password.',
+      help('This password only opens the door. It does not protect your messages: those are locked separately, on your own device, with keys the server never sees.', 'What is the access password?')),
+    form,
+    h('p', { class: 'hint' }, 'Did a friend send you an invite link? Open that link instead. It works without this password.')));
   pw.input.focus();
+}
+
+/* ---------- invite no longer valid ---------- */
+
+export function showBadInvite(root, onContinue) {
+  clear(root).append(shell(
+    heading('This invite no longer works', 'This invite has expired or was already used. Ask your friend for a new one.'),
+    h('button', { type: 'button', class: 'btn btn-primary btn-wide btn-big', onclick: onContinue }, 'Go to sign in')));
 }
 
 /* ---------- shared sign-in step ---------- */
@@ -59,18 +80,17 @@ export async function signIn(username, passphrase) {
   const me = await post('/api/login', { username, auth: C.b64u(auth) });
   const priv = await C.unwrapIdentity(me.wrap_pass, kek, me.user.username, false);
   await saveIdentity({ username: me.user.username, pub: me.pub, priv });
+  rememberUser(me.user.username);
   return { user: me.user, pub: me.pub, priv };
-}
-
-function validUsername(name) {
-  return C.USERNAME_RE.test(name);
 }
 
 /* ---------- recovery key dialog (shown once) ---------- */
 
 function showRecoveryKey(text, username) {
   return new Promise((resolve) => {
-    const box = h('div', { class: 'recovery mono', 'aria-label': 'Your recovery key' }, text);
+    const groups = text.split('-');
+    const box = h('div', { class: 'recovery mono', 'aria-label': 'Your recovery key: ' + text },
+      h('span', { class: 'rk-line' }, groups.slice(0, 4).join('-')), h('span', { class: 'rk-line' }, groups.slice(4).join('-')));
     const sure = h('input', { type: 'checkbox', id: 'rk-ok' });
     const cont = h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, 'Continue');
     sure.addEventListener('change', () => { cont.disabled = !sure.checked; });
@@ -80,8 +100,8 @@ function showRecoveryKey(text, username) {
     save.addEventListener('click', () => downloadText('commu-recovery-key-' + username + '.txt',
       'Commu recovery key for ' + username + '\n\n' + text + '\n\nKeep this somewhere safe and offline. It cannot be shown again.\n'));
     const content = h('div', { class: 'stack-lg' },
-      h('p', null, 'Write this down or save it. It is the only way back in if you forget your passphrase.',
-        help('Your history is locked with keys only you have. Forget your passphrase and this recovery key lets you set a new one without losing anything. We cannot show it again or recover it for you, and if you lose both, old messages stay locked for good.', 'About the recovery key')),
+      h('p', { class: 'lead-text' }, 'Write this down or save it. It is the only way back in if you forget your passphrase.',
+        help('Your history is locked with keys only you have. If you forget your passphrase, this recovery key lets you choose a new one without losing anything. We cannot show it again or recover it for you. If you lose both, old messages stay locked for good.', 'About the recovery key')),
       box,
       h('div', { class: 'row' }, copy, save),
       h('label', { class: 'check', for: 'rk-ok' }, sure, h('span', null, 'I have saved my recovery key somewhere safe.')),
@@ -93,95 +113,98 @@ function showRecoveryKey(text, username) {
 
 /* ---------- sign in / create / restore ---------- */
 
-export function showAuth(root, { onSignedIn, mode: startMode = 'signin' }) {
+/**
+ * mode: 'signin' | 'invite' (opened an invite link: code already accepted) | 'create' (typed invite code) | 'restore'.
+ * invite: { code, inviter } when the person came through an invite link.
+ */
+export function showAuth(root, { onSignedIn, mode: startMode = 'signin', invite = null, notice = '' }) {
   let mode = startMode;
   const body = h('div', { class: 'stack-lg' });
-  const tabs = h('div', { class: 'seg tabs', role: 'group', 'aria-label': 'Sign in or create an account' });
+  const nameRules = 'Your friends type this exact name to find you. 3 to 24 characters: lowercase letters, numbers, dash or underscore.';
+  const passRules = 'At least ' + C.MIN_PASSPHRASE + ' characters. Three or four unrelated words is easy to remember and hard to guess. It never leaves your device, and nobody can reset it for you. That is why you also get a recovery key.';
 
-  function renderTabs() {
-    clear(tabs);
-    for (const [id, label] of [['signin', 'Sign in'], ['create', 'Create account']]) {
-      const on = mode === id || (id === 'signin' && mode === 'restore');
-      const b = h('button', { type: 'button', class: 'seg-btn' + (on ? ' on' : ''), 'aria-pressed': String(on) }, h('span', null, label));
-      b.addEventListener('click', () => { mode = id; render(); });
-      tabs.append(b);
-    }
-  }
-
-  function signinForm() {
-    const name = field({ label: 'Name', autocomplete: 'username', placeholder: 'Your username' });
+  function signinView() {
+    const prefilled = lastUser();
+    const name = field({ label: 'Name', value: prefilled, autocomplete: 'username', placeholder: 'Your username' });
     const pass = passwordField({ label: 'Passphrase', autocomplete: 'current-password' });
     const err = errorBox();
-    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Unlock my chats');
+    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide btn-big' }, 'Sign in');
     const forgot = h('button', { type: 'button', class: 'link-btn' }, 'I forgot my passphrase');
     forgot.addEventListener('click', () => { mode = 'restore'; render(); });
+    const code = h('button', { type: 'button', class: 'link-btn' }, 'I have an invite code');
+    code.addEventListener('click', () => { mode = 'create'; render(); });
     const form = h('form', { class: 'stack-lg' }, name.root, pass.root, err.el, btn, forgot);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       err.set('');
       const username = name.input.value.trim().toLowerCase();
-      if (!username || !pass.input.value) { err.set('Please type your name and passphrase.'); return; }
+      if (!username || !pass.input.value) { err.set('Please type your name and your passphrase.'); (username ? pass.input : name.input).focus(); return; }
       try {
-        const ctx = await busy(btn, 'Unlocking... this takes a moment', () => signIn(username, pass.input.value));
+        const ctx = await busy(btn, 'Signing in... this takes a moment', () => signIn(username, pass.input.value));
         onSignedIn(ctx);
-      } catch (ex) { err.set(plainError(ex)); }
+      } catch (ex) { err.set(plainError(ex)); pass.input.select(); }
     });
-    return form;
+    const newHere = h('div', { class: 'new-here' },
+      h('p', null, 'New here? Open the invite link a friend sent you.'),
+      code);
+    return { el: h('div', { class: 'stack-lg' }, form, newHere), focus: prefilled ? pass.input : name.input };
   }
 
-  function createForm() {
-    const invite = field({ label: 'Invite code', mono: true, placeholder: 'From the person who invited you', autocomplete: 'off',
-      helpText: 'Each code works once. Ask a friend who already uses Commu to make one for you in Settings.', helpLabel: 'About invite codes' });
-    const name = field({ label: 'Choose a name', autocomplete: 'username', placeholder: 'Letters, numbers, - and _',
-      helpText: 'Your friends type this exact name to find you. 3 to 24 characters: lowercase letters, numbers, dash or underscore.', helpLabel: 'About names' });
-    const pass = passwordField({ label: 'Choose a passphrase', autocomplete: 'new-password',
-      helpText: 'At least ' + C.MIN_PASSPHRASE + ' characters. Three or four unrelated words is easy to remember and hard to guess. It never leaves your device, and nobody can reset it for you. That is why you also get a recovery key.', helpLabel: 'About the passphrase' });
-    const pass2 = passwordField({ label: 'Type the passphrase again', autocomplete: 'new-password' });
+  function createView(withCode) {
+    const codeF = withCode ? field({ label: 'Invite code', mono: true, placeholder: 'From a friend who already uses Commu', autocomplete: 'off',
+      helpText: 'Each code works once. Better still, ask your friend for an invite link: it needs no typing.', helpLabel: 'About invite codes' }) : null;
+    const name = field({ label: 'Your name', autocomplete: 'username', placeholder: 'Letters and numbers, no spaces', helpText: nameRules, helpLabel: 'About names' });
+    const pass = passwordField({ label: 'Passphrase', autocomplete: 'new-password', helpText: passRules, helpLabel: 'About the passphrase' });
+    const pass2 = passwordField({ label: 'Repeat the passphrase', autocomplete: 'new-password' });
     const err = errorBox();
-    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Create my keys and account');
-    const form = h('form', { class: 'stack-lg' }, invite.root, name.root, pass.root, pass2.root, err.el, btn);
+    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide btn-big' }, 'Create my account');
+    const back = h('button', { type: 'button', class: 'link-btn' }, withCode ? 'Back to sign in' : 'I already have an account');
+    back.addEventListener('click', () => { mode = 'signin'; render(); });
+    const form = h('form', { class: 'stack-lg' }, codeF ? codeF.root : null, name.root, pass.root, pass2.root, err.el, btn, back);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       err.set('');
       const username = name.input.value.trim().toLowerCase();
-      const code = invite.input.value.trim();
-      if (!code) { err.set('Please type your invite code.'); return; }
-      if (!validUsername(username)) { err.set('Names are 3 to 24 characters: lowercase letters, numbers, dash or underscore.'); return; }
-      if (pass.input.value.length < C.MIN_PASSPHRASE) { err.set('The passphrase needs at least ' + C.MIN_PASSPHRASE + ' characters.'); return; }
-      if (pass.input.value !== pass2.input.value) { err.set('The two passphrases are not the same.'); return; }
+      const code = withCode ? codeF.input.value.trim() : invite.code;
+      if (!code) { err.set('Please type your invite code.'); codeF.input.focus(); return; }
+      if (!C.USERNAME_RE.test(username)) { err.set('Names are 3 to 24 characters: lowercase letters, numbers, dash or underscore.'); name.input.focus(); return; }
+      if (pass.input.value.length < C.MIN_PASSPHRASE) { err.set('The passphrase needs at least ' + C.MIN_PASSPHRASE + ' characters.'); pass.input.focus(); return; }
+      if (pass.input.value !== pass2.input.value) { err.set('The two passphrases are not the same. Please type them again.'); pass2.input.focus(); return; }
       try {
         const result = await busy(btn, 'Making your keys... this takes a moment', async () => {
           const mat = await C.createAccountMaterial(username, pass.input.value);
           const me = await post('/api/register', { invite: code, username, ...mat.body });
           const priv = await C.unwrapIdentity(mat.body.wrap_pass, mat.kek, me.user.username, false);
-          await saveIdentity({ username: me.user.username, pub: me.pub || mat.body.pub, priv });
-          return { user: me.user, pub: me.pub || mat.body.pub, priv, recoveryText: mat.recoveryText };
+          const pub = me.pub || mat.body.pub;
+          await saveIdentity({ username: me.user.username, pub, priv });
+          rememberUser(me.user.username);
+          return { user: me.user, pub, priv, connect: me.connect || '', recoveryText: mat.recoveryText };
         });
         await showRecoveryKey(result.recoveryText, result.user.username);
-        onSignedIn({ user: result.user, pub: result.pub, priv: result.priv });
+        onSignedIn({ user: result.user, pub: result.pub, priv: result.priv, connect: result.connect });
       } catch (ex) { err.set(plainError(ex)); }
     });
-    return form;
+    return { el: form, focus: withCode ? codeF.input : name.input };
   }
 
-  function restoreForm() {
-    const name = field({ label: 'Name', autocomplete: 'username' });
+  function restoreView() {
+    const name = field({ label: 'Name', value: lastUser(), autocomplete: 'username' });
     const rk = field({ label: 'Recovery key', mono: true, placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off',
       helpText: 'The 32 letters and numbers you saved when you made your account. Dashes and capital letters do not matter.', helpLabel: 'About the recovery key' });
-    const pass = passwordField({ label: 'New passphrase', autocomplete: 'new-password' });
-    const pass2 = passwordField({ label: 'Type the new passphrase again', autocomplete: 'new-password' });
+    const pass = passwordField({ label: 'New passphrase', autocomplete: 'new-password', helpText: passRules, helpLabel: 'About the passphrase' });
+    const pass2 = passwordField({ label: 'Repeat the new passphrase', autocomplete: 'new-password' });
     const err = errorBox();
-    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Set a new passphrase');
+    const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide btn-big' }, 'Save new passphrase');
     const back = h('button', { type: 'button', class: 'link-btn' }, 'Back to sign in');
     back.addEventListener('click', () => { mode = 'signin'; render(); });
-    const form = h('form', { class: 'stack-lg' }, h('p', { class: 'lead' }, 'Use your recovery key to choose a new passphrase. Your old messages stay readable.'), name.root, rk.root, pass.root, pass2.root, err.el, btn, back);
+    const form = h('form', { class: 'stack-lg' }, name.root, rk.root, pass.root, pass2.root, err.el, btn, back);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       err.set('');
       const username = name.input.value.trim().toLowerCase();
-      if (!username) { err.set('Please type your name.'); return; }
-      if (pass.input.value.length < C.MIN_PASSPHRASE) { err.set('The passphrase needs at least ' + C.MIN_PASSPHRASE + ' characters.'); return; }
-      if (pass.input.value !== pass2.input.value) { err.set('The two passphrases are not the same.'); return; }
+      if (!username) { err.set('Please type your name.'); name.input.focus(); return; }
+      if (pass.input.value.length < C.MIN_PASSPHRASE) { err.set('The passphrase needs at least ' + C.MIN_PASSPHRASE + ' characters.'); pass.input.focus(); return; }
+      if (pass.input.value !== pass2.input.value) { err.set('The two passphrases are not the same. Please type them again.'); pass2.input.focus(); return; }
       try {
         const ctx = await busy(btn, 'Working... this takes a moment', async () => {
           const rkBytes = C.parseRecoveryKey(rk.input.value);
@@ -198,36 +221,33 @@ export function showAuth(root, { onSignedIn, mode: startMode = 'signin' }) {
           });
           const priv = await C.unwrapIdentity(wrap_pass, kek, username, false);
           await saveIdentity({ username: me.user.username, pub: me.pub || start.pub, priv });
+          rememberUser(me.user.username);
           return { user: me.user, pub: me.pub || start.pub, priv };
         });
         toast('Your new passphrase is set.');
         onSignedIn(ctx);
       } catch (ex) { err.set(plainError(ex)); }
     });
-    return form;
+    return { el: form, focus: name.input.value ? rk.input : name.input };
   }
 
-  const title = h('h1', { class: 'display small' });
-  const TITLES = { signin: 'Unlock your chats.', create: 'Join your friends.', restore: 'Choose a new passphrase.' };
+  function titleBlock() {
+    if (mode === 'invite') {
+      const who = invite && invite.inviter;
+      return heading(who ? who + ' invited you to Commu' : 'You are invited to Commu', 'Choose a name and a passphrase to create your account. It takes a minute.');
+    }
+    if (mode === 'create') return heading('Create your account', 'You need an invite from a friend who already uses Commu.');
+    if (mode === 'restore') return heading('Choose a new passphrase', 'Use your recovery key. Your old messages stay readable.');
+    return heading('Sign in', 'Welcome back. Type your name and passphrase.',
+      help('Your passphrase unlocks your private key on this device. It never leaves your device, and nobody can reset it for you. You can sign in on any phone or computer with the same name and passphrase.', 'About the passphrase'));
+  }
 
   function render() {
-    renderTabs();
-    title.textContent = TITLES[mode];
-    clear(body);
-    if (mode === 'restore') body.append(restoreForm());
-    else if (mode === 'create') body.append(createForm());
-    else body.append(signinForm());
-    const first = body.querySelector('input');
-    if (first) first.focus();
+    const view = mode === 'restore' ? restoreView() : mode === 'signin' ? signinView() : createView(mode === 'create');
+    clear(root).append(shell(titleBlock(), notice && mode === 'signin' ? h('p', { class: 'hint' }, notice) : null, view.el));
+    view.focus.focus();
   }
 
-  clear(root).append(shell(
-    h('div', { class: 'stack' },
-      h('span', { class: 'eyebrow' }, 'Step 2 of 2 · Your keys'),
-      title,
-      h('p', { class: 'lead' }, 'Your passphrase unlocks your keys on this device.',
-        help('It never leaves your device and nobody can reset it for you. Your keys are stored on the server only in locked form, so you can sign in on any device with the same passphrase.', 'About the passphrase'))),
-    tabs, body));
   render();
 }
 
@@ -236,23 +256,21 @@ export function showAuth(root, { onSignedIn, mode: startMode = 'signin' }) {
 export function showUnlock(root, username, { onUnlocked, onSignOut }) {
   const pass = passwordField({ label: 'Passphrase', autocomplete: 'current-password' });
   const err = errorBox();
-  const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Unlock');
+  const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-wide btn-big' }, 'Unlock');
   const out = h('button', { type: 'button', class: 'link-btn' }, 'Sign out instead');
   out.addEventListener('click', onSignOut);
   const form = h('form', { class: 'stack-lg' }, pass.root, err.el, btn, out);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.set('');
-    if (!pass.input.value) { err.set('Please type your passphrase.'); return; }
+    if (!pass.input.value) { err.set('Please type your passphrase.'); pass.input.focus(); return; }
     try {
       const ctx = await busy(btn, 'Unlocking... this takes a moment', () => signIn(username, pass.input.value));
       onUnlocked(ctx);
-    } catch (ex) { err.set(plainError(ex)); }
+    } catch (ex) { err.set(plainError(ex)); pass.input.select(); }
   });
   clear(root).append(shell(
-    h('div', { class: 'stack' },
-      h('h1', { class: 'display small' }, 'Welcome back, ' + username + '.'),
-      h('p', { class: 'lead' }, 'Type your passphrase to unlock your chats on this device.')),
+    heading('Welcome back, ' + username, 'Type your passphrase to unlock your chats on this device.'),
     form));
   pass.input.focus();
 }

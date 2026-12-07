@@ -41,6 +41,7 @@ type Server struct {
 	gateLim  *limiter
 	loginLim *limiter
 	askLim   *limiter
+	joinLim  *limiter
 }
 
 // New builds the server. static is the embedded frontend (its root holds index.html).
@@ -50,6 +51,7 @@ func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Se
 		gateLim:  newLimiter(5, 15*time.Minute),
 		loginLim: newLimiter(10, 15*time.Minute),
 		askLim:   newLimiter(30, time.Hour),
+		joinLim:  newLimiter(10, 15*time.Minute),
 	}
 }
 
@@ -64,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("POST /api/gate", s.handleGate)
+	mux.HandleFunc("POST /api/join", s.handleJoin)
 	mux.HandleFunc("GET /api/kdf", s.gated(s.handleKdf))
 	mux.HandleFunc("POST /api/register", s.gated(s.handleRegister))
 	mux.HandleFunc("POST /api/login", s.gated(s.handleLogin))
@@ -220,9 +223,11 @@ func (s *Server) gateOK(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(parts[2]), []byte(s.gateMAC(exp))) == 1
 }
 
-func (s *Server) setGate(w http.ResponseWriter) {
-	exp := time.Now().Add(gateTTL).Unix()
-	http.SetCookie(w, s.cookie(gateCookie, "v1."+strconv.FormatInt(exp, 10)+"."+s.gateMAC(exp), gateTTL))
+func (s *Server) setGate(w http.ResponseWriter) { s.setGateFor(w, gateTTL) }
+
+func (s *Server) setGateFor(w http.ResponseWriter, ttl time.Duration) {
+	exp := time.Now().Add(ttl).Unix()
+	http.SetCookie(w, s.cookie(gateCookie, "v1."+strconv.FormatInt(exp, 10)+"."+s.gateMAC(exp), ttl))
 }
 
 func (s *Server) cookie(name, value string, ttl time.Duration) *http.Cookie {

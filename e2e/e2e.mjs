@@ -53,44 +53,155 @@ async function person(name) {
   page.on('pageerror', (e) => problems.push(`${name} pageerror: ${e.message}`));
   return { name, ctx, page };
 }
-const alice = await person('alice'), bobby = await person('bobby');
+const alice = await person('alice'), bobby = await person('bobby'), carol = await person('carol');
 const pass = 'correct horse battery';
+const shot = (p, name) => p.screenshot({ path: SHOTS + '/' + name });
 
-async function signUp(p) {
-  const { page } = p;
-  await page.goto(URL);
+async function door(page) {
   await page.getByLabel('Access password', { exact: true }).fill(GATE);
-  await page.getByRole('button', { name: 'Enter' }).click();
-  await page.getByRole('button', { name: 'Create account' }).click();
-  await page.getByLabel('Invite code', { exact: true }).fill(invite());
-  await page.getByLabel('Choose a name', { exact: true }).fill(p.name);
-  await page.getByLabel('Choose a passphrase', { exact: true }).fill(pass);
-  await page.getByLabel('Type the passphrase again', { exact: true }).fill(pass);
-  await page.getByRole('button', { name: /Create my keys/ }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+}
+async function signInAs(page, name) {
+  await door(page);
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('Passphrase', { exact: true }).fill(pass);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+async function fillCreate(page, name) {
+  await page.getByLabel('Your name', { exact: true }).fill(name);
+  await page.getByLabel('Passphrase', { exact: true }).fill(pass);
+  await page.getByLabel('Repeat the passphrase', { exact: true }).fill(pass);
+}
+async function finishRecovery(p, shotName) {
+  const { page } = p;
   await page.getByRole('dialog', { name: 'Your recovery key' }).waitFor(T);
   p.recovery = (await page.locator('.recovery').textContent()).trim();
+  if (shotName) await shot(page, shotName);
   await page.getByLabel('I have saved my recovery key somewhere safe.', { exact: true }).check();
   await page.getByRole('button', { name: 'Continue' }).click();
 }
+/** Operator-made code typed by hand: door, then "I have an invite code". */
+async function signUpManual(p) {
+  const { page } = p;
+  await page.goto(URL);
+  await door(page);
+  await page.getByRole('button', { name: 'I have an invite code' }).click();
+  await page.getByLabel('Invite code', { exact: true }).fill(invite());
+  await fillCreate(page, p.name);
+  await page.getByRole('button', { name: 'Create my account' }).click();
+  await finishRecovery(p);
+}
+/** A member's invite LINK: no site password, lands on account creation, greets the inviter. */
+async function signUpViaLink(p, link, inviter, shots = '') {
+  const { page } = p;
+  await page.goto(link);
+  await page.getByRole('heading', { name: inviter + ' invited you to Commu' }).waitFor(T);
+  if (await page.getByLabel('Access password').count()) throw new Error('an invite link must not ask for the site password');
+  if (await page.getByLabel('Invite code').count()) throw new Error('the invite is already accepted: no code field');
+  if (/#join=/.test(page.url())) throw new Error('the invite code must be removed from the address bar: ' + page.url());
+  if (/step\s+\d/i.test(await page.locator('body').innerText())) throw new Error('no step counters');
+  if (shots) await shot(page, shots + '-invite-opened.png');
+  await fillCreate(page, p.name);
+  await page.getByRole('button', { name: 'Create my account' }).click();
+  await finishRecovery(p, shots ? shots + '-recovery.png' : '');
+}
+/** Reads the link out of the invite box the app shows. */
+async function readInviteLink(page, scope = page) {
+  const box = scope.locator('.invite-link').first();
+  await box.waitFor(T);
+  return box.inputValue();
+}
 
-await step('both friends create accounts with one-time invites', async () => {
-  await signUp(alice); await signUp(bobby);
-  await alice.page.screenshot({ path: SHOTS + '/e2e-01-empty.png' });
+await step('alice (first member) signs up with a typed operator code; empty dashboard is a get-started card', async () => {
+  await signUpManual(alice);
+  const a = alice.page;
+  await a.getByRole('heading', { name: 'Welcome to Commu' }).waitFor(T);
+  await a.locator('.start').getByRole('heading', { name: 'Invite a friend' }).waitFor(T);
+  await a.locator('.start').getByRole('heading', { name: 'Chat with someone already here' }).waitFor(T);
+  await shot(a, '01-empty-dashboard.png');
 });
 
-await step('alice asks bobby by exact name; bobby sees it live and accepts', async () => {
+let linkBobby = '';
+await step('alice presses Invite a friend: the LINK appears at once, with Copy link', async () => {
+  const a = alice.page;
+  await a.locator('.start').getByRole('button', { name: 'Invite a friend' }).click();
+  linkBobby = await readInviteLink(a, a.locator('.start'));
+  if (!/\/#join=[^\s]+$/.test(linkBobby) || !linkBobby.startsWith(new globalThis.URL(a.url()).origin)) throw new Error('link format: ' + linkBobby);
+  await a.locator('.start').getByRole('button', { name: /Copy link/ }).waitFor(T);
+  await a.getByText('Works once, for 48 hours. Send it only to your friend.').first().waitFor(T);
+  await a.locator('.start').getByRole('button', { name: /Copy link/ }).click();
+  await a.locator('.copy-status').first().waitFor(T);
+  await shot(a, '02-invite-link-created.png');
+});
+
+await step('bobby opens the invite LINK: no password, lands on account creation, signs up, sees "You\'re in"', async () => {
+  await signUpViaLink(bobby, linkBobby, 'alice', '03');
+  const b = bobby.page;
+  await b.getByRole('heading', { name: 'You\'re in.' }).waitFor(T);
+  await b.locator('.pane').getByText('We asked alice to connect. You can chat as soon as they accept.').waitFor(T);
+  await b.locator('.requests').getByText('Waiting for').waitFor(T);
+  await shot(b, '04-bobby-welcome.png');
+});
+
+await step('alice sees bobby\'s request live at the top of the sidebar and accepts it there', async () => {
   const a = alice.page, b = bobby.page;
-  await a.locator('.new-btn').click();
-  await a.getByLabel('Exact username', { exact: true }).fill('bobby');
-  await a.getByRole('button', { name: 'Send request' }).click();
-  await a.getByText(/request.*sent|waiting/i).first().waitFor(T);
-  await a.keyboard.press('Escape');
-  await b.locator('.new-btn').click();
-  await b.getByText('alice would like to chat', { exact: true }).waitFor(T);
-  await b.getByRole('button', { name: 'Accept' }).click();
-  await b.keyboard.press('Escape');
-  await b.locator('.conv', { hasText: 'alice' }).waitFor(T);
+  const req = a.locator('.requests .req', { hasText: 'bobby wants to chat' });
+  await req.waitFor(T);
+  await shot(a, '05-alice-sees-request.png');
+  await req.getByRole('button', { name: 'Accept bobby' }).click();
   await a.locator('.conv', { hasText: 'bobby' }).waitFor(T);
+  await b.locator('.conv', { hasText: 'alice' }).waitFor(T);
+  if (await a.locator('.requests .req').count()) throw new Error('the request should be gone after accepting');
+});
+
+await step('carol signs up with a typed code; alice asks her by exact name; carol accepts from the sidebar', async () => {
+  const a = alice.page, c = carol.page;
+  await signUpManual(carol);
+  await a.locator('.new-btn').click();
+  await a.getByRole('button', { name: 'Someone already here', exact: true }).click();
+  await a.getByLabel('Their exact username', { exact: true }).fill('carol');
+  await a.getByRole('button', { name: 'Send request' }).click();
+  await a.getByText(/Request sent to carol/).waitFor(T);
+  await a.keyboard.press('Escape');
+  await a.locator('.requests .req.wait', { hasText: 'Waiting for carol' }).waitFor(T);
+  await c.locator('.requests .req', { hasText: 'alice wants to chat' }).getByRole('button', { name: 'Accept alice' }).click();
+  await c.locator('.conv', { hasText: 'alice' }).waitFor(T);
+  await a.locator('.conv', { hasText: 'carol' }).waitFor(T);
+});
+
+await step('contact link (#add=): signed-in carol opens bobby\'s link and is told the result', async () => {
+  const b = bobby.page, c = carol.page;
+  await b.locator('.new-btn').click();
+  await b.getByRole('button', { name: 'Someone already here', exact: true }).click();
+  await b.locator('details.more summary').click();
+  await b.getByRole('button', { name: 'Create a contact link' }).click();
+  const link = await b.getByLabel('Your contact link', { exact: true }).inputValue();
+  if (!/#add=/.test(link)) throw new Error('contact link format ' + link);
+  await b.keyboard.press('Escape');
+  await c.goto(link);
+  await c.getByRole('dialog', { name: 'Request sent to bobby' }).waitFor(T);
+  if (/#add=/.test(c.url())) throw new Error('the token must be removed from the address bar');
+  await c.getByRole('button', { name: 'OK' }).click();
+  await b.locator('.requests .req', { hasText: 'carol wants to chat' }).getByRole('button', { name: 'Decline carol' }).click();
+  await b.locator('.requests .req', { hasText: 'carol' }).waitFor({ state: 'detached', timeout: 15000 });
+});
+
+await step('contact link survives the door and sign-in when you are not signed in yet', async () => {
+  const a = alice.page;
+  await a.locator('.new-btn').click();
+  await a.getByRole('button', { name: 'Someone already here', exact: true }).click();
+  await a.locator('details.more summary').click();
+  await a.getByRole('button', { name: 'Create a contact link' }).click();
+  const link = await a.getByLabel('Your contact link', { exact: true }).inputValue();
+  await a.keyboard.press('Escape');
+  const fresh = await person('bobby2');
+  const p = fresh.page;
+  await p.goto(link);
+  await p.getByRole('heading', { name: 'Enter the access password' }).waitFor(T);
+  await signInAs(p, 'bobby');
+  // bobby and alice are already connected, so the honest answer is a plain "already connected" box
+  await p.getByRole('dialog', { name: 'That link did not work' }).getByText(/already connected/i).waitFor(T);
+  await p.getByRole('button', { name: 'OK' }).click();
 });
 
 await step('messages are end-to-end: sent, delivered live, decrypted', async () => {
@@ -212,11 +323,7 @@ await step('sign out, sign back in on a fresh browser with the passphrase only',
   const fresh = await person('alice2');
   const p = fresh.page;
   await p.goto(URL);
-  await p.getByLabel('Access password', { exact: true }).fill(GATE);
-  await p.getByRole('button', { name: 'Enter' }).click();
-  await p.getByLabel('Name', { exact: true }).fill('alice');
-  await p.getByLabel('Passphrase', { exact: true }).fill(pass);
-  await p.getByRole('button', { name: 'Unlock my chats' }).click();
+  await signInAs(p, 'alice');
   await p.locator('.conv', { hasText: 'bobby' }).waitFor(T);
   await p.locator('.conv', { hasText: 'bobby' }).click();
   await p.getByText(/cleared this conversation/i).first().waitFor(T);
@@ -227,16 +334,53 @@ await step('phone layout (360px): list, thread, back', async () => {
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   await p.goto(URL);
-  await p.getByLabel('Access password', { exact: true }).fill(GATE);
-  await p.getByRole('button', { name: 'Enter' }).click();
-  await p.getByLabel('Name', { exact: true }).fill('bobby');
-  await p.getByLabel('Passphrase', { exact: true }).fill(pass);
-  await p.getByRole('button', { name: 'Unlock my chats' }).click();
+  await signInAs(p, 'bobby');
   await p.locator('.conv', { hasText: 'alice' }).click();
   await p.getByRole('button', { name: 'Back to all conversations' }).click();
   await p.screenshot({ path: SHOTS + '/e2e-07-phone.png' });
   const tooSmall = await p.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.childNodes.length && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 13 && e.offsetParent).map((e) => e.tagName + ':' + e.textContent.trim().slice(0, 20)));
   if (tooSmall.length) throw new Error('text under 13px: ' + tooSmall.join(', '));
+});
+
+await step('phone (360px): a friend joins by link, sees the get-started card, alice sees the request on her phone', async () => {
+  const a = alice.page;
+  await a.locator('.new-btn').click();
+  const dlg = a.getByRole('dialog', { name: 'Add someone' });
+  // alice already has an open link from before (the first one was used); make a fresh one if the panel offers it
+  const btn = dlg.getByRole('button', { name: /Create an invite link|Make another invite link/ });
+  await btn.click();
+  await dlg.locator('.invite-link').first().waitFor(T);
+  const link = await readInviteLink(a, dlg);
+  await a.keyboard.press('Escape');
+
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  const dora = { name: 'dora', page: await ctx.newPage() };
+  dora.page.setDefaultTimeout(15000);
+  dora.page.on('pageerror', (e) => problems.push('dora pageerror: ' + e.message));
+  await signUpViaLink(dora, link, 'alice', '07-phone');
+  const d = dora.page;
+  await d.getByText('Waiting for').first().waitFor(T);
+  await d.getByRole('heading', { name: 'You\'re in.' }).waitFor(T);
+  await shot(d, '08-phone-welcome.png');
+  await d.locator('.side-start').getByRole('button', { name: 'Invite a friend' }).click();
+  await d.locator('.side-start .invite-link').first().waitFor(T);
+  await d.locator('.side-start .invite-link').first().scrollIntoViewIfNeeded();
+  await shot(d, '09-phone-invite-link.png');
+  const over = await d.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  if (over > 0) throw new Error('phone welcome overflows sideways by ' + over);
+  const tooSmall = await d.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 13 && e.offsetParent).map((e) => e.tagName + ':' + e.textContent.trim().slice(0, 20)));
+  if (tooSmall.length) throw new Error('text under 13px: ' + tooSmall.join(', '));
+
+  const ctx2 = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  const ap = await ctx2.newPage();
+  ap.setDefaultTimeout(15000);
+  await ap.goto(URL);
+  await signInAs(ap, 'alice');
+  const req = ap.locator('.requests .req', { hasText: 'dora wants to chat' });
+  await req.waitFor(T);
+  await shot(ap, '10-phone-incoming-request.png');
+  await req.getByRole('button', { name: 'Accept dora' }).click();
+  await ap.getByRole('heading', { name: 'dora' }).waitFor(T);
 });
 
 await browser.close();

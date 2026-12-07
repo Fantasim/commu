@@ -97,6 +97,9 @@ DTLS fingerprints (a=fingerprint lines, lowercase hex without colons) joined by 
 
 ## 6. HTTP API
 
+**Invite link format:** `https://<host>/#join=<CODE>`. The fragment never reaches the server; the app reads it, calls
+`POST /api/join`, removes it from the address bar, and opens the "Create your account" view greeting the inviter.
+
 Mutating requests (POST/PUT/DELETE) must send `Content-Type: application/json` (when they have a body) and the
 header `X-Commu: 1`. Cookies are `HttpOnly; Secure; SameSite=Strict`. Errors: `{"error":"code","message":"..."}`
 with an HTTP status; codes are stable strings the UI maps to plain words.
@@ -107,8 +110,9 @@ with an HTTP status; codes are stable strings the UI maps to plain words.
 |---|---|---|
 | `GET /api/state` | | `{gate:bool, user:null\|{id,username}}` (`gate` = site password accepted) |
 | `POST /api/gate` | `{password}` | `204`, sets `commu_gate` (30 days). `401 bad_password`, `429 slow_down` |
+| `POST /api/join` | `{code}` | `200 {inviter}` (`""` when the operator made the code) and a 2-hour `commu_gate`, so an invite link never needs the site password. `400 bad_invite`, `429 slow_down` (10 failures per 15 minutes per IP). Does not sign anyone in |
 | `GET /api/kdf?username=` | | `{salt,iter}`; unknown names get a deterministic fake salt (no enumeration) |
-| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass,rk_auth,wrap_rk}` | `201 {user,...me}`, signed in. `400 bad_invite`, `409 name_taken` |
+| `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass,rk_auth,wrap_rk}` | `201 {...me, connect?}`, signed in, full 30-day `commu_gate`. `connect` = the inviter's username when the invite was a member's: a pending request from the new member to the inviter now exists (the inviter gets a live `request` event and still has to accept). `400 bad_invite`, `409 name_taken` |
 | `POST /api/login` | `{username,auth}` | `200 me` or `401 bad_login` (same for unknown user) |
 | `POST /api/logout` | | `204` |
 | `POST /api/recover/start` | `{username,rk_auth}` | `{pub,wrap_rk}` or `401 bad_login` |

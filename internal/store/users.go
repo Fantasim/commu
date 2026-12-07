@@ -26,6 +26,10 @@ type User struct {
 	WrapRk    string
 	InvitedBy sql.NullInt64
 	CreatedAt int64
+
+	// ConnectReqID is set by CreateUser when the account came from a member's invite: the id of the pending
+	// request from the new member to the inviter (the inviter still has to accept it).
+	ConnectReqID int64
 }
 
 // NewProof builds (salt, SHA-256(salt||proof)) for a client-supplied proof.
@@ -103,6 +107,13 @@ func (s *Store) CreateUser(ctx context.Context, u *User, inviteCode string) erro
 		u.ID, _ = res.LastInsertId()
 		if _, err := tx.ExecContext(ctx, `UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?`, u.ID, nowMs(), inviteCode); err != nil {
 			return fmt.Errorf("use invite: %w", err)
+		}
+		if createdBy.Valid {
+			id, err := createRequestTx(ctx, tx, u.ID, createdBy.Int64)
+			if err != nil {
+				return fmt.Errorf("request to inviter: %w", err)
+			}
+			u.ConnectReqID = id
 		}
 		return nil
 	})
@@ -220,4 +231,18 @@ func (s *Store) PurgeExpired(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// InviteInfo says whether the code is open (unused, not expired) and who made it ("" = the operator).
+func (s *Store) InviteInfo(ctx context.Context, code string) (inviter string, err error) {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(u.username, '') FROM invites i LEFT JOIN users u ON u.id = i.created_by
+		WHERE i.code = ? AND i.used_at IS NULL AND i.expires_at > ?`, code, nowMs()).Scan(&inviter)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrBadInvite
+	}
+	if err != nil {
+		return "", fmt.Errorf("invite info: %w", err)
+	}
+	return inviter, nil
 }

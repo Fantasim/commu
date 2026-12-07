@@ -1,6 +1,6 @@
 // Application state, decryption, live updates. Plaintext lives only in memory here.
 import * as C from './crypto.js';
-import { get, post, plainError } from './api.js';
+import { get, post, del, plainError } from './api.js';
 import * as socket from './ws.js';
 import { toast } from './ui.js';
 
@@ -14,7 +14,8 @@ export const S = {
   requests: { incoming: [], outgoing: [] },
   online: new Set(),
   route: { name: 'chat', conv: null },
-  viewing: null        // conversation id currently on screen (thread or in-call chat)
+  viewing: null,       // conversation id currently on screen (thread or in-call chat)
+  welcome: null        // { connect } right after sign-up with a member's invite link
 };
 
 const bus = new EventTarget();
@@ -31,6 +32,7 @@ export function resetState() {
   S.requests = { incoming: [], outgoing: [] };
   S.route = { name: 'chat', conv: null };
   S.viewing = null;
+  S.welcome = null;
   document.title = 'Commu';
 }
 
@@ -265,6 +267,21 @@ export function markVerified(conv) {
 }
 
 /* ---------- requests ---------- */
+
+export async function sendRequest(username) {
+  await post('/api/requests', { username });
+  await refreshRequests();
+}
+
+export async function declineRequest(id) {
+  await post('/api/requests/' + id + '/decline');
+  await refreshRequests();
+}
+
+export async function cancelRequest(id) {
+  await del('/api/requests/' + id);
+  await refreshRequests();
+}
 
 export async function acceptRequest(id) {
   const conv = await post('/api/requests/' + id + '/accept');

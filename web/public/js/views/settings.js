@@ -4,6 +4,7 @@ import { get, post, del, plainError } from '../api.js';
 import { S, clearAll } from '../store.js';
 import { help, labelWithHelp, confirmDialog, toast, busy, section } from '../ui.js';
 import { goList } from '../router.js';
+import { createInvitePanel } from './connect.js';
 import { SIZES, getTextSize, setTextSize } from '../prefs.js';
 
 const sessionDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
@@ -25,32 +26,8 @@ export function createSettings({ onLock, onSignOut }) {
   }
   renderSizes();
 
-  /* invites */
-  const inviteList = h('div', { class: 'stack' });
-  const genBtn = h('button', { type: 'button', class: 'btn btn-primary' }, icon('plus', 18), 'Make an invite code');
-  let invites = [];
-  function renderInvites() {
-    clear(inviteList);
-    if (!invites.length) inviteList.append(h('p', { class: 'muted' }, 'No open invites.'));
-    for (const inv of invites) {
-      const copy = h('button', { type: 'button', class: 'btn btn-ghost small', 'aria-label': 'Copy invite code ' + inv.code }, icon('copy', 16), 'Copy');
-      copy.addEventListener('click', async () => toast((await copyText(inv.code)) ? 'Code copied.' : 'Select the code and copy it by hand.'));
-      const cancel = h('button', { type: 'button', class: 'btn btn-ghost small danger-text', 'aria-label': 'Cancel invite ' + inv.code }, 'Cancel');
-      cancel.addEventListener('click', async () => {
-        try { await del('/api/invites/' + encodeURIComponent(inv.code)); await loadInvites(); } catch (e) { toast(plainError(e), 'error'); }
-      });
-      inviteList.append(h('div', { class: 'row-item' },
-        h('div', { class: 'grow' }, h('div', { class: 'mono big' }, inv.code), h('div', { class: 'muted' }, fmtExpiry(inv.expires_at))), copy, cancel));
-    }
-    genBtn.disabled = invites.length >= 3;
-  }
-  async function loadInvites() {
-    try { invites = await get('/api/invites'); } catch (e) { invites = []; toast(plainError(e), 'error'); }
-    renderInvites();
-  }
-  genBtn.addEventListener('click', async () => {
-    try { await busy(genBtn, 'Making...', () => post('/api/invites')); await loadInvites(); } catch (e) { toast(plainError(e), 'error'); }
-  });
+  /* invites: the LINKS, with Copy link and Cancel */
+  const invites = createInvitePanel({ createLabel: 'Make an invite link' });
 
   /* devices */
   const sessionList = h('div', { class: 'stack' });
@@ -99,9 +76,9 @@ export function createSettings({ onLock, onSignOut }) {
     h('div', { class: 'pane-scroll' },
       section('Text size', h('p', { class: 'muted' }, 'Makes every word in Commu bigger. Saved on this device.'), sizeGroup),
       section('Invite a friend',
-        h('div', { class: 'card-sub' }, labelWithHelp('Invite codes',
-          'Any member can invite. Each code works once and expires after 48 hours. Your friend also needs the site password, and you both have to accept each other before a chat opens. You can have up to 3 open codes at a time. Only invite people you would trust with the site password.', 'About invite codes')),
-        inviteList, h('div', null, genBtn)),
+        h('div', { class: 'card-sub' }, labelWithHelp('Invite links',
+          'Send the link to a friend. It works once and expires after 48 hours. Any member can invite. Your friend does not need the site password: the link lets them in, and you both have to accept each other before a chat opens. You can have up to 3 open links at a time. Only invite people you trust.', 'About invite links')),
+        invites.el),
       section('Your devices', sessionList),
       section('Your history',
         h('div', { class: 'card-sub' }, labelWithHelp('Stored on the server',
@@ -119,7 +96,6 @@ export function createSettings({ onLock, onSignOut }) {
           h('button', { type: 'button', class: 'btn btn-ghost', onclick: onSignOut }, 'Sign out')))
     )
   );
-  loadInvites();
   loadSessions();
   loadStats();
   return { el, destroy() {} };
