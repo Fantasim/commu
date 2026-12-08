@@ -43,11 +43,15 @@ addEventListener('resize', closeTip);
 // Focusing a "?" button can scroll its container; keep the tip attached to the button instead of closing it.
 addEventListener('scroll', () => { if (openTip) placeTip(openTip.btn, openTip.tip); }, true);
 
-/** A small "?" button; the long explanation shows on hover, focus or tap and never sits in the main view. */
+/**
+ * A small (i) button; the long explanation opens in a popover on hover, focus or tap and never sits in the main view.
+ * The label ("About invite links") is the button's name and the popover's title.
+ */
 export function help(text, label = 'What is this?') {
   const id = 'tip' + (++tipSeq);
-  const btn = h('button', { type: 'button', class: 'help-btn', 'aria-label': label, 'aria-describedby': id, 'aria-expanded': 'false' }, '?');
-  const tip = h('span', { class: 'tip', role: 'tooltip', id, hidden: true }, text);
+  const btn = h('button', { type: 'button', class: 'help-btn', 'aria-label': label, 'aria-describedby': id, 'aria-expanded': 'false' }, icon('info', 18));
+  const tip = h('span', { class: 'tip', role: 'tooltip', id, hidden: true },
+    label !== 'What is this?' ? h('strong', { class: 'tip-title' }, label) : null, h('span', { class: 'tip-text' }, text));
   const wrap = h('span', { class: 'help' }, btn, tip);
   let hoverTimer = null;
   wrap.addEventListener('mouseenter', () => { clearTimeout(hoverTimer); showTip(btn, tip); });
@@ -63,9 +67,174 @@ export function help(text, label = 'What is this?') {
   return wrap;
 }
 
-/** Label text followed by a help button. */
-export function labelWithHelp(text, helpText, helpLabel) {
-  return h('span', { class: 'label-help' }, text, help(helpText, helpLabel));
+/* ---------- label tooltips: any element with data-tip="Voice call" ---------- */
+// One shared bubble that names an icon button. Mouse: after a short pause, then at once while moving along a row
+// of icons. Keyboard: at once on focus. Touch: press and hold; the button then does not fire when the finger lifts.
+// The bubble is only for sight: the button carries its own aria-label, so screen readers do not hear it twice.
+// data-tip-pos="top" puts it above (for buttons at the bottom of the screen); it flips by itself when there is no room.
+
+const tipEl = document.createElement('div');
+tipEl.className = 'ltip';
+tipEl.setAttribute('aria-hidden', 'true');
+if ('popover' in tipEl) tipEl.setAttribute('popover', 'manual');
+let tipFor = null;
+let tipTimer = 0;
+let warmUntil = 0;
+let press = null; // { el, timer, shown }
+let swallowClick = null;
+
+function tipTarget(node) {
+  const el = node && node.closest ? node.closest('[data-tip]') : null;
+  return el && el.dataset.tip ? el : null;
+}
+
+function showLabel(el) {
+  clearTimeout(tipTimer);
+  if (!el.isConnected || el.getAttribute('aria-expanded') === 'true') return;
+  if (!tipEl.isConnected) document.body.append(tipEl);
+  tipEl.textContent = el.dataset.tip;
+  try { if (tipEl.showPopover) { if (tipEl.matches(':popover-open')) tipEl.hidePopover(); tipEl.showPopover(); } } catch (e) { /* plain fixed element */ }
+  tipEl.classList.remove('in', 'up');
+  tipEl.style.left = '0px';
+  tipEl.style.top = '0px';
+  const b = el.getBoundingClientRect();
+  const t = tipEl.getBoundingClientRect();
+  const gap = 8, margin = 8;
+  let up = el.dataset.tipPos === 'top';
+  if (!up && b.bottom + gap + t.height > innerHeight - margin) up = true;
+  if (up && b.top - gap - t.height < margin) up = false;
+  let left = b.left + b.width / 2 - t.width / 2;
+  left = Math.max(margin, Math.min(left, innerWidth - t.width - margin));
+  tipEl.style.left = left + 'px';
+  tipEl.style.top = (up ? b.top - gap - t.height : b.bottom + gap) + 'px';
+  tipEl.style.setProperty('--ax', Math.max(10, Math.min(t.width - 10, b.left + b.width / 2 - left)) + 'px');
+  tipEl.classList.toggle('up', up);
+  void tipEl.offsetWidth;
+  tipEl.classList.add('in');
+  tipFor = el;
+}
+
+export function hideLabel() {
+  clearTimeout(tipTimer);
+  if (!tipFor) return;
+  tipFor = null;
+  warmUntil = Date.now() + 450;
+  tipEl.classList.remove('in');
+  tipTimer = setTimeout(() => { try { if (!tipFor && tipEl.matches(':popover-open')) tipEl.hidePopover(); } catch (e) { /* closed */ } }, 160);
+}
+
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const el = tipTarget(e.target);
+  if (!el || el === tipFor) return;
+  if (tipFor) hideLabel();
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => showLabel(el), Date.now() < warmUntil ? 0 : 380);
+});
+document.addEventListener('pointerout', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const el = tipTarget(e.target);
+  if (!el || (e.relatedTarget && el.contains(e.relatedTarget))) return;
+  if (el === tipFor) hideLabel(); else clearTimeout(tipTimer);
+});
+document.addEventListener('focusin', (e) => {
+  const el = tipTarget(e.target);
+  if (el && el === e.target && el.matches(':focus-visible')) showLabel(el);
+});
+document.addEventListener('focusout', (e) => { if (tipFor && tipFor === e.target) hideLabel(); });
+document.addEventListener('pointerdown', (e) => {
+  hideLabel();
+  swallowClick = null;
+  if (e.pointerType === 'mouse') return;
+  const el = tipTarget(e.target);
+  if (!el) return;
+  const p = { el, x: e.clientX, y: e.clientY, shown: false, timer: 0 };
+  p.timer = setTimeout(() => { p.shown = true; showLabel(el); swallowClick = el; }, 480);
+  press = p;
+}, true);
+document.addEventListener('pointermove', (e) => {
+  if (press && !press.shown && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; }
+}, true);
+function endPress() {
+  if (!press) return;
+  clearTimeout(press.timer);
+  if (press.shown) { const el = press.el; setTimeout(() => { if (tipFor === el) hideLabel(); }, 1400); }
+  press = null;
+}
+document.addEventListener('pointerup', endPress, true);
+document.addEventListener('pointercancel', endPress, true);
+// After a press and hold the finger lifting is not a tap: the button only showed its name.
+document.addEventListener('click', (e) => {
+  if (swallowClick && swallowClick.contains(e.target)) { e.preventDefault(); e.stopPropagation(); }
+  swallowClick = null;
+}, true);
+document.addEventListener('contextmenu', (e) => { if (press && tipTarget(e.target)) e.preventDefault(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideLabel(); });
+addEventListener('scroll', hideLabel, true);
+addEventListener('resize', hideLabel);
+
+/**
+ * A round icon-only button. label is its name for screen readers; tip (default: label) is the word shown in the
+ * tooltip, so "Voice call with Marie" can show just "Voice call".
+ */
+export function iconBtn(name, label, { onClick, className = '', size = 22, tip = label, tipPos, ...attrs } = {}) {
+  return h('button', {
+    type: 'button', class: ('icon-btn ' + className).trim(), 'aria-label': label, 'data-tip': tip, 'data-tip-pos': tipPos, onclick: onClick, ...attrs
+  }, icon(name, size));
+}
+
+/** An on/off switch. onChange(next) may return a promise; the switch waits for it. */
+export function toggleSwitch({ checked = false, label, onChange, disabled = false }) {
+  const b = h('button', { type: 'button', role: 'switch', class: 'switch', 'aria-checked': String(!!checked), 'aria-label': label, disabled },
+    h('span', { class: 'switch-knob', 'aria-hidden': 'true' }));
+  b.addEventListener('click', async () => {
+    const next = b.getAttribute('aria-checked') !== 'true';
+    b.setAttribute('aria-checked', String(next));
+    if (onChange) {
+      b.disabled = true;
+      try { const res = await onChange(next); if (res === false) b.setAttribute('aria-checked', String(!next)); }
+      finally { b.disabled = false; }
+    }
+  });
+  b.set = (v) => b.setAttribute('aria-checked', String(!!v));
+  return b;
+}
+
+/**
+ * Tabs that look like a segmented control. tabs: [{ id, label, icon, panel }]. Arrow keys move between them.
+ * Returns { el (the tab row), select(id) }; the panels are shown and hidden in place.
+ */
+export function segmentedTabs(tabs, { label, onChange } = {}) {
+  const row = h('div', { class: 'seg seg-tabs', role: 'tablist', 'aria-label': label });
+  const btns = tabs.map((t) => {
+    const id = 'tab' + (++tipSeq);
+    const b = h('button', { type: 'button', role: 'tab', id, class: 'seg-btn', 'aria-selected': 'false', tabindex: '-1' }, t.icon ? icon(t.icon, 18) : null, t.label);
+    t.panel.setAttribute('role', 'tabpanel');
+    t.panel.setAttribute('aria-labelledby', id);
+    b.addEventListener('click', () => select(t.id, true));
+    row.append(b);
+    return b;
+  });
+  row.addEventListener('keydown', (e) => {
+    const i = btns.indexOf(document.activeElement);
+    if (i < 0) return;
+    let j = -1;
+    if (e.key === 'ArrowRight') j = (i + 1) % btns.length;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + btns.length) % btns.length;
+    if (j >= 0) { e.preventDefault(); select(tabs[j].id, true); btns[j].focus(); }
+  });
+  function select(id, byUser) {
+    tabs.forEach((t, i) => {
+      const on = t.id === id;
+      btns[i].classList.toggle('on', on);
+      btns[i].setAttribute('aria-selected', String(on));
+      btns[i].tabIndex = on ? 0 : -1;
+      t.panel.hidden = !on;
+    });
+    if (onChange) onChange(id, byUser);
+  }
+  select(tabs[0].id, false);
+  return { el: row, select };
 }
 
 /* ---------- menu with submenus ---------- */
@@ -98,12 +267,12 @@ function visibleItems(pop) {
  * items: [{ label, icon, onSelect, danger, disabled, checked, submenu: [items] }]
  * Opens with click, Enter, Space or Arrow Down; Escape closes; Arrow Right/Left open/close a submenu.
  */
-export function menu({ label, iconName, ariaLabel, items, className = '' }) {
+export function menu({ label, iconName, ariaLabel, items, className = '', tip, tipPos, iconSize = 20 }) {
   const popId = 'menu' + (++tipSeq);
   const btn = h('button', {
-    type: 'button', class: 'btn btn-ghost menu-btn ' + className, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    'aria-controls': popId, 'aria-label': ariaLabel || undefined
-  }, iconName ? icon(iconName, 20) : null, label ? h('span', null, label) : null, label ? icon('chevronDown', 16) : null);
+    type: 'button', class: (label ? 'btn btn-ghost ' : '') + 'menu-btn ' + className, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    'aria-controls': popId, 'aria-label': ariaLabel || undefined, 'data-tip': label ? undefined : (tip || ariaLabel), 'data-tip-pos': tipPos
+  }, iconName ? icon(iconName, iconSize) : null, label ? h('span', null, label) : null, label ? icon('chevronDown', 16) : null);
   const pop = h('ul', { class: 'menu', role: 'menu', id: popId, hidden: true });
   const root = h('div', { class: 'menu-root' }, btn, pop);
 
@@ -198,14 +367,14 @@ export function menu({ label, iconName, ariaLabel, items, className = '' }) {
  * openDialog({ title, content, actions, dismissable, wide, onClose, description })
  * actions: [{ label, kind: 'primary'|'ghost'|'danger', onClick(close, button), keepOpen }]
  */
-export function openDialog({ title, content, actions = [], dismissable = true, wide = false, onClose, description }) {
+export function openDialog({ title, content, actions = [], dismissable = true, wide = false, onClose, description, className = '' }) {
   const titleId = 'dlg' + (++tipSeq);
-  const dlg = h('dialog', { class: 'dlg' + (wide ? ' dlg-wide' : ''), 'aria-labelledby': titleId });
+  const dlg = h('dialog', { class: 'dlg' + (wide ? ' dlg-wide' : '') + (className ? ' ' + className : ''), 'aria-labelledby': titleId });
   const body = h('div', { class: 'dlg-body' });
   append(body, [content]);
   const head = h('div', { class: 'dlg-head' }, h('h2', { id: titleId }, title));
   if (dismissable) {
-    head.append(h('button', { type: 'button', class: 'icon-btn dlg-x', 'aria-label': 'Close', onclick: () => close() }, icon('close', 20)));
+    head.append(iconBtn('close', 'Close', { className: 'dlg-x', size: 20, onClick: () => close() }));
   }
   const foot = h('div', { class: 'dlg-foot' });
   dlg.append(head);
@@ -216,6 +385,7 @@ export function openDialog({ title, content, actions = [], dismissable = true, w
     if (closed) return;
     closed = true;
     closeTip();
+    hideLabel();
     if (dlg.open) dlg.close();
     dlg.remove();
     if (onClose) onClose(value);
@@ -234,7 +404,7 @@ export function openDialog({ title, content, actions = [], dismissable = true, w
   document.body.append(dlg);
   // Initial focus: an explicit autofocus action, else the first real control, never a "?" or the Close button.
   if (!dlg.querySelector('[autofocus]')) {
-    const first = dlg.querySelector('input:not([type=hidden]), textarea, select, a[href], button:not(.help-btn):not(.dlg-x)');
+    const first = dlg.querySelector('input:not([type=hidden]):not([readonly]), textarea:not([readonly]), select, a[href], button:not(.help-btn):not(.dlg-x):not([role=tab])');
     if (first) first.setAttribute('autofocus', '');
   }
   dlg.showModal();
@@ -475,6 +645,32 @@ export async function busy(button, workingLabel, fn) {
   }
 }
 
-export function section(title, ...kids) {
-  return h('section', { class: 'card' }, h('h2', { class: 'card-title' }, title), ...kids);
+/* ---------- settings-style grouped rows ---------- */
+
+/**
+ * One row: a coloured icon tile, a label with an optional quiet line under it, then whatever goes at the end
+ * (a switch, a value, small buttons). With onClick the whole row is a button and ends with an arrow.
+ * The returned element has setSub(text) to change the quiet line.
+ */
+export function settingRow({ iconName, tint = 'grey', label, sub = '', end = [], onClick, danger = false, external = false, helpText, helpLabel }) {
+  const subEl = h('span', { class: 'set-sub', hidden: !sub }, sub);
+  const labelEl = h('span', { class: 'set-label' }, label, !onClick && helpText ? help(helpText, helpLabel || 'About ' + label.toLowerCase()) : null);
+  const kids = [
+    h('span', { class: 'tile tile-' + (danger ? 'red' : tint), 'aria-hidden': 'true' }, icon(iconName, 19)),
+    h('span', { class: 'set-text' }, labelEl, subEl),
+    ...end
+  ];
+  if (onClick) kids.push(h('span', { class: 'set-chev', 'aria-hidden': 'true' }, icon(external ? 'external' : 'chevron', 18)));
+  const el = onClick
+    ? h('button', { type: 'button', class: 'set-row' + (danger ? ' danger' : ''), onclick: onClick }, kids)
+    : h('div', { class: 'set-row' + (danger ? ' danger' : '') }, kids);
+  el.setSub = (text) => { subEl.textContent = text || ''; subEl.hidden = !text; };
+  return el;
+}
+
+/** A titled group of rows, in one rounded box. */
+export function settingGroup(title, rows, { helpText, helpLabel } = {}) {
+  return h('section', { class: 'set-group' },
+    h('h2', { class: 'grp-label' }, title, helpText ? help(helpText, helpLabel || 'About ' + title.toLowerCase()) : null),
+    h('div', { class: 'grp' }, rows));
 }

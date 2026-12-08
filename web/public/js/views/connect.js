@@ -1,9 +1,9 @@
 // Pieces shared by the get-started card, the "Add someone" dialog and Settings:
-// the invite LINK (shown at once, copyable, shareable), the list of open invites, and the exact-username request.
+// the open invite links (one row each: copy, share, cancel) and the exact-username request.
 import { h, icon, clear, copyText } from '../dom.js';
 import { get, post, del, ApiError, plainError } from '../api.js';
 import { sendRequest, on } from '../store.js';
-import { busy, errorBox, field, help, toast } from '../ui.js';
+import { busy, errorBox, field, menu, toast } from '../ui.js';
 
 export const MAX_INVITES = 3;
 
@@ -21,64 +21,87 @@ export function parseHash(text) {
   return { join: join ? dec(join[1]) : '', add: add ? dec(add[1]) : '', device: device ? device[1] : '', conv: conv ? conv[1] : '' };
 }
 
-function lifeWords(expiresAt) {
-  const left = expiresAt - Date.now();
-  if (left > 47.5 * 3600000) return 'Works once, for 48 hours.';
-  if (left <= 0) return 'This link has expired.';
-  const hrs = Math.floor(left / 3600000);
-  return 'Works once. It expires in ' + (hrs >= 1 ? hrs + (hrs === 1 ? ' hour' : ' hours') : Math.max(1, Math.round(left / 60000)) + ' minutes') + '.';
+const LIFE_MS = 48 * 3600000; // an invite lives 48 hours (PROTOCOL.md 6)
+const hourFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
+const dayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long' });
+
+/** "Today, 09:12": when the link was made (the server gives only when it ends). */
+function madeWords(expiresAt) {
+  const made = new Date(expiresAt - LIFE_MS);
+  const day = (d) => d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+  const now = new Date();
+  const yesterday = new Date(now.getTime() - 86400000);
+  const when = day(made) === day(now) ? 'Today' : day(made) === day(yesterday) ? 'Yesterday'
+    : now - made < 6 * 86400000 ? weekdayFmt.format(made) : dayFmt.format(made);
+  return when.charAt(0).toUpperCase() + when.slice(1) + ', ' + hourFmt.format(made);
 }
 
-let boxSeq = 0;
-
-/** One invite: the full link in a read-only field, a big Copy link button, Share when the device has it. */
-export function inviteBox(inv, { onCancel } = {}) {
-  const link = inviteLink(inv.code);
-  const id = 'invite-link-' + (++boxSeq);
-  const input = h('textarea', { id, class: 'input mono invite-link', readonly: true, rows: '2', spellcheck: 'false' });
-  input.value = link;
-  input.addEventListener('focus', () => input.select());
-  const status = h('p', { class: 'copy-status', role: 'status' });
-  const copyLabel = h('span', null, 'Copy link');
-  const copy = h('button', { type: 'button', class: 'btn btn-primary btn-big' }, icon('copy', 20), copyLabel);
-  copy.addEventListener('click', async () => {
-    const ok = await copyText(link);
-    if (ok) {
-      copyLabel.textContent = 'Copied';
-      status.textContent = 'Link copied. Now paste it into a message to the person.';
-      setTimeout(() => { copyLabel.textContent = 'Copy link'; }, 2500);
-    } else {
-      input.focus();
-      input.select();
-      status.textContent = 'Could not copy by itself. The link is selected: press Ctrl+C (or hold and choose Copy).';
-    }
-  });
-  const actions = h('div', { class: 'row' }, copy);
-  if (typeof navigator.share === 'function') {
-    const share = h('button', { type: 'button', class: 'btn btn-ghost btn-big' }, icon('share', 20), 'Share');
-    share.addEventListener('click', () => {
-      navigator.share({ title: 'Join me on Commu', text: 'Join me on Commu, a private chat for friends. This link works once:', url: link }).catch(() => { /* closed the share sheet */ });
-    });
-    actions.append(share);
-  }
-  if (onCancel) {
-    const cancel = h('button', { type: 'button', class: 'btn btn-ghost small danger-text', 'aria-label': 'Cancel this invite link' }, 'Cancel invite');
-    cancel.addEventListener('click', () => onCancel(cancel));
-    actions.append(cancel);
-  }
-  return h('div', { class: 'invite-box' },
-    h('label', { for: id, class: 'label' }, 'Invitation link'),
-    input, actions,
-    h('p', { class: 'invite-note' }, lifeWords(inv.expires_at) + ' Send it only to the person you want to chat with.'),
-    status);
+/** "Expires in 47 hours"; soon = under 6 hours left. */
+function lifeWords(expiresAt) {
+  const left = expiresAt - Date.now();
+  if (left <= 0) return { text: 'This link has expired', soon: true };
+  const hrs = Math.floor(left / 3600000);
+  const span = hrs >= 1 ? hrs + (hrs === 1 ? ' hour' : ' hours') : Math.max(1, Math.round(left / 60000)) + ' minutes';
+  return { text: 'Expires in ' + span, soon: left < 6 * 3600000 };
 }
 
 /**
- * All open invites as links, newest first, plus the button to make one. Shows the link the moment it exists.
- * options.createLabel: text of the first button, options.showCancel: show "Cancel invite" on each.
+ * One invite as a row: when it was made, how long it still works, a Copy button, and a menu with Share, Show the
+ * link and Cancel. The link itself shows only when asked (or when copying did not work), so the row stays calm.
  */
-export function createInvitePanel({ createLabel = 'Create an invite link', showCancel = true, autoCreate = false } = {}) {
-  const el = h('div', { class: 'invite-panel stack' });
+export function inviteRow(inv, { onCancel } = {}) {
+  const link = inviteLink(inv.code);
+  const life = lifeWords(inv.expires_at);
+  const linkBox = h('textarea', { class: 'input mono invite-link', readonly: true, rows: '2', spellcheck: 'false', 'aria-label': 'Invitation link', hidden: true });
+  linkBox.value = link;
+  linkBox.addEventListener('focus', () => linkBox.select());
+  const showLink = () => { linkBox.hidden = false; linkBox.focus(); linkBox.select(); };
+
+  const copyLabel = h('span', null, 'Copy');
+  const copyIcon = h('span', { class: 'copy-icon', 'aria-hidden': 'true' }, icon('copy', 17));
+  const copy = h('button', { type: 'button', class: 'copy-pill', 'aria-label': 'Copy this link' }, copyIcon, copyLabel);
+  let resetTimer = 0;
+  copy.addEventListener('click', async () => {
+    if (await copyText(link)) {
+      copyLabel.textContent = 'Copied';
+      copyIcon.replaceChildren(icon('check', 17));
+      copy.classList.add('done');
+      toast('Link copied. Paste it into a message to the person.');
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => { copyLabel.textContent = 'Copy'; copyIcon.replaceChildren(icon('copy', 17)); copy.classList.remove('done'); }, 2500);
+    } else {
+      showLink();
+      toast('Could not copy by itself. The link is selected: press Ctrl+C, or hold it and choose Copy.', 'error');
+    }
+  });
+
+  const items = [];
+  if (typeof navigator.share === 'function') {
+    items.push({ label: 'Share...', icon: 'upload', onSelect: () => {
+      navigator.share({ title: 'Join me on Commu', text: 'Join me on Commu, a private chat for friends. This link works once:', url: link }).catch(() => { /* closed the share sheet */ });
+    } });
+  }
+  items.push({ label: 'Show the link', icon: 'link', onSelect: showLink });
+  if (onCancel) items.push({ label: 'Cancel this link', icon: 'trash', danger: true, onSelect: () => onCancel(copy) });
+  const more = menu({ iconName: 'more', ariaLabel: 'More for this link', tip: 'More', className: 'icon-btn', items });
+
+  return h('li', { class: 'inv-row' },
+    h('div', { class: 'inv-main' },
+      h('span', { class: 'tile tile-mint', 'aria-hidden': 'true' }, icon('link', 19)),
+      h('span', { class: 'inv-text' },
+        h('span', { class: 'inv-made' }, madeWords(inv.expires_at)),
+        h('span', { class: 'inv-left' + (life.soon ? ' soon' : '') }, life.text)),
+      copy, more),
+    linkBox);
+}
+
+/**
+ * All open invites as rows, newest first, and a "New link" button under them (off at the limit).
+ * options.createLabel: the big button when there is no link yet; autoCreate: make the first link at once.
+ */
+export function createInvitePanel({ createLabel = 'Make an invitation link', showCancel = true, autoCreate = false } = {}) {
+  const el = h('div', { class: 'invite-panel' });
   const err = errorBox();
   let invites = [];
   let loaded = false;
@@ -96,7 +119,8 @@ export function createInvitePanel({ createLabel = 'Create an invite link', showC
   }
 
   async function cancelInvite(inv, btn) {
-    try { await busy(btn, 'Cancelling...', () => del('/api/invites/' + encodeURIComponent(inv.code))); await load(); } catch (e) { err.set(plainError(e)); }
+    try { await busy(btn, 'Cancelling...', () => del('/api/invites/' + encodeURIComponent(inv.code))); toast('The link was cancelled. It no longer works.'); await load(); }
+    catch (e) { err.set(plainError(e)); }
   }
 
   async function create(btn) {
@@ -105,7 +129,7 @@ export function createInvitePanel({ createLabel = 'Create an invite link', showC
       await busy(btn, 'Making your link...', () => post('/api/invites'));
       focusNewest = true;
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'invite_limit') err.set('You already have ' + MAX_INVITES + ' open invite links, the most allowed. Send one of these, or cancel one to make another.');
+      if (e instanceof ApiError && e.code === 'invite_limit') err.set('You already have ' + MAX_INVITES + ' open links, the most allowed. Cancel one to make another.');
       else err.set(plainError(e));
     }
     await load();
@@ -113,20 +137,27 @@ export function createInvitePanel({ createLabel = 'Create an invite link', showC
 
   function render() {
     clear(el);
+    if (!loaded) { el.append(h('p', { class: 'muted inv-loading' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' Loading your links...')); return; }
     const list = [...invites].sort((a, b) => b.expires_at - a.expires_at);
-    for (const inv of list) el.append(inviteBox(inv, showCancel ? { onCancel: (btn) => cancelInvite(inv, btn) } : {}));
-    if (loaded && list.length < MAX_INVITES) {
-      const label = list.length ? 'Make another link' : createLabel;
-      const btn = h('button', { type: 'button', class: 'btn ' + (list.length ? 'btn-ghost' : 'btn-primary btn-big') }, icon('userPlus', 20), label);
+    if (!list.length) {
+      const btn = h('button', { type: 'button', class: 'btn btn-primary btn-big btn-wide' }, icon('link', 20), createLabel);
       btn.addEventListener('click', () => create(btn));
-      el.append(h('div', null, btn));
-    } else if (loaded) {
-      el.append(h('p', { class: 'muted' }, 'You have ' + MAX_INVITES + ' open invite links, the most allowed. Cancel one to make another.'));
+      el.append(btn, err.el);
+      return;
     }
+    el.append(
+      h('div', { class: 'grp-head' }, h('h3', { class: 'grp-label' }, list.length === 1 ? 'Your open link' : 'Your open links'),
+        h('span', { class: 'grp-count' }, list.length + ' of ' + MAX_INVITES)),
+      h('ul', { class: 'grp inv-list' }, list.map((inv) => inviteRow(inv, showCancel ? { onCancel: (btn) => cancelInvite(inv, btn) } : {}))));
+    const full = list.length >= MAX_INVITES;
+    const add = h('button', { type: 'button', class: 'btn new-link', disabled: full }, icon('plus', 18), 'New link');
+    add.addEventListener('click', () => create(add));
+    el.append(add);
+    if (full) el.append(h('p', { class: 'hint center-text' }, MAX_INVITES + ' links at a time. Cancel one to make another.'));
     el.append(err.el);
     if (focusNewest) {
       focusNewest = false;
-      const firstCopy = el.querySelector('.invite-box .btn-primary');
+      const firstCopy = el.querySelector('.copy-pill');
       if (firstCopy) firstCopy.focus();
     }
   }
@@ -140,15 +171,13 @@ export function createInvitePanel({ createLabel = 'Create an invite link', showC
 
 /** "Chat with someone already here": exact username, then they accept. */
 export function usernameRequestForm({ onSent } = {}) {
-  const f = field({
-    label: 'Their exact username', placeholder: 'For example: noor', autocomplete: 'off',
-    helpText: 'Nobody can browse a list of members, so type the exact name your friend uses. They have to accept before anything is shared.',
-    helpLabel: 'About usernames'
-  });
+  const f = field({ label: 'Username', placeholder: 'Their exact username', autocomplete: 'off' });
+  f.wrap.classList.add('has-lead');
+  f.wrap.prepend(h('span', { class: 'input-lead', 'aria-hidden': 'true' }, icon('user', 20)));
   const err = errorBox();
   const ok = h('p', { class: 'ok-line', role: 'status', hidden: true });
-  const btn = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Send request');
-  const form = h('form', { class: 'stack' }, f.root, err.el, ok, h('div', null, btn));
+  const btn = h('button', { type: 'submit', class: 'btn btn-primary btn-big btn-wide' }, icon('send', 19), 'Send request');
+  const form = h('form', { class: 'stack' }, f.root, btn, err.el, ok);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const username = f.input.value.trim().toLowerCase();
@@ -158,7 +187,8 @@ export function usernameRequestForm({ onSent } = {}) {
     try {
       await busy(btn, 'Sending...', () => sendRequest(username));
       f.input.value = '';
-      ok.textContent = 'Request sent to ' + username + '. You can chat as soon as they accept.';
+      clear(ok).append(h('span', { class: 'ok-mark', 'aria-hidden': 'true' }, icon('check', 16)),
+        h('span', null, 'Request sent to ', h('strong', null, username), '. You can chat once they accept.'));
       ok.hidden = false;
       if (onSent) onSent(username);
     } catch (ex) { err.set(plainError(ex)); }

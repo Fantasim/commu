@@ -47,7 +47,7 @@ export function createFunPanel(convId, { onSent = () => {} } = {}) {
   }
   let recentStale = false;
   const recentBox = h('section', { class: 'fun-section', 'data-pack': 'recent', hidden: true });
-  const recentBtn = h('button', { type: 'button', class: 'pack-btn pack-recent', 'aria-label': 'Recently used', title: 'Recently used', hidden: true }, icon('clock', 22));
+  const recentBtn = h('button', { type: 'button', class: 'pack-btn pack-recent', 'aria-label': 'Recently used', 'data-tip': 'Recently used', hidden: true }, icon('clock', 22));
   function renderRecent() {
     const ids = recentStickers().map((id) => all.find((x) => x.id === id)).filter(Boolean);
     clear(recentBox);
@@ -88,7 +88,7 @@ export function createFunPanel(convId, { onSent = () => {} } = {}) {
     for (const p of list) {
       const sec = h('section', { class: 'fun-section', 'data-pack': p.id, 'aria-label': p.name },
         h('h3', { class: 'fun-h' }, p.name), h('div', { class: 'sticker-grid' }, p.stickers.map(stickerBtn)));
-      const b = h('button', { type: 'button', class: 'pack-btn', 'aria-label': p.name, title: p.name },
+      const b = h('button', { type: 'button', class: 'pack-btn', 'aria-label': p.name, 'data-tip': p.name },
         h('img', { src: stickerStillUrl(p.icon), alt: '', decoding: 'async', draggable: 'false', width: '40', height: '40' }));
       b.addEventListener('click', () => jumpTo(sec));
       packBtns.set(sec, b);

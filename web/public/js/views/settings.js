@@ -1,14 +1,15 @@
-// Settings: text size, sounds, invites, devices (and adding one with a QR code), history, password note, lock and sign out.
-import { h, icon, clear, copyText, fmtBytes, fmtExpiry, fmtTime } from '../dom.js';
+// Settings: grouped rows. Picture, text size, notifications, sounds, GIFs, invite links and devices (each in a dialog),
+// password, history, lock and sign out.
+import { h, icon, clear, fmtBytes } from '../dom.js';
 import { get, post, del, plainError } from '../api.js';
 import { S, clearAll } from '../store.js';
-import { help, labelWithHelp, confirmDialog, toast, busy, section, openDialog, passwordField, errorBox } from '../ui.js';
+import { help, confirmDialog, toast, busy, openDialog, passwordField, errorBox, iconBtn, toggleSwitch, settingRow, settingGroup } from '../ui.js';
 import * as C from '../crypto.js';
 import { checkKdf, strengthMeter } from './auth.js';
 import { goList } from '../router.js';
-import { createInvitePanel } from './connect.js';
+import { openNewConversation } from './newconv.js';
 import { openAddDevice } from './adddevice.js';
-import { notificationSection } from './notifyui.js';
+import { notificationRow } from './notifyui.js';
 import { myAvatar, setMyAvatar, clearMyAvatar } from '../profile.js';
 import { on } from '../store.js';
 import { SIZES, getTextSize, setTextSize, getSounds, setSounds, getGifs, setGifs } from '../prefs.js';
@@ -71,131 +72,127 @@ function openChangePassword() {
   oldF.input.focus();
 }
 
+/** "Your devices": every signed-in device, sign out the others, add a phone or tablet. onChange(count) after each load. */
+function openDevices(onChange) {
+  const list = h('ul', { class: 'grp dev-list' });
+  async function load() {
+    let rows = [];
+    try { rows = await get('/api/sessions'); } catch (e) { toast(plainError(e), 'error'); }
+    clear(list);
+    for (const s of rows) {
+      const label = s.label || 'A device';
+      const end = [];
+      if (s.current) end.push(h('span', { class: 'chip chip-ok' }, 'This device'));
+      else {
+        const out = iconBtn('logout', 'Sign out ' + label, { tip: 'Sign out', size: 20, className: 'danger' });
+        out.addEventListener('click', async () => {
+          try { await del('/api/sessions/' + s.id); toast(label + ' is signed out.'); await load(); } catch (e) { toast(plainError(e), 'error'); }
+        });
+        end.push(out);
+      }
+      list.append(h('li', null, settingRow({
+        iconName: 'device', tint: s.current ? 'mint' : 'grey', label,
+        sub: s.current ? 'In use now' : 'Last used ' + sessionDate.format(new Date(s.last_seen)), end
+      })));
+    }
+    if (onChange) onChange(rows.length);
+  }
+  load();
+  const dlg = openDialog({
+    title: 'Your devices', className: 'dlg-add',
+    content: h('div', { class: 'stack' },
+      h('p', { class: 'lead-text with-help' }, 'Where you are signed in, with your whole history.',
+        help('To add a phone or tablet without typing anything on it, press "Add a phone or tablet" and scan the code with its camera. You can also simply sign in there with your name and password.', 'About devices')),
+      list),
+    actions: [{ label: 'Add a phone or tablet', kind: 'primary', onClick: () => openAddDevice({ onLinked: load }) }]
+  });
+  dlg.foot.querySelector('.btn').prepend(icon('device', 18));
+}
+
 export function createSettings({ onLock, onSignOut }) {
   const el = h('div', { class: 'settings' });
 
-  /* text size */
-  const sizeGroup = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Text size' });
+  /* my picture and name */
+  const picInput = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const profile = h('div', { class: 'profile-card' });
+  function renderPic() {
+    const edit = iconBtn('pencil', S.myAvatar ? 'Change your picture' : 'Choose a picture', { tip: S.myAvatar ? 'Change picture' : 'Add a picture', size: 16, className: 'pic-edit', onClick: () => picInput.click() });
+    const kids = [h('span', { class: 'pic-wrap' }, myAvatar('xl'), edit), h('div', { class: 'profile-text' },
+      h('span', { class: 'profile-name' }, S.me.username),
+      h('span', { class: 'set-sub with-help' }, 'Your picture is seen only by the people you chat with',
+        help('Your picture is locked like your photos: only the people you have a conversation with can see it, not the server. It is made square and small before it is sent.', 'About your picture')))];
+    if (S.myAvatar) {
+      const rm = h('button', { type: 'button', class: 'link-btn small-link' }, 'Remove picture');
+      rm.addEventListener('click', async () => {
+        try { await busy(rm, 'Removing...', clearMyAvatar); toast('Your picture was removed.'); } catch (e) { toast(plainError(e), 'error'); }
+      });
+      kids[1].append(rm);
+    }
+    profile.replaceChildren(...kids, picInput);
+  }
+  picInput.addEventListener('change', async () => {
+    const f = picInput.files[0];
+    picInput.value = '';
+    if (!f) return;
+    const btn = profile.querySelector('.pic-edit');
+    btn.disabled = true;
+    btn.classList.add('working');
+    try { await setMyAvatar(f); toast('Your picture is saved.'); }
+    catch (e) { toast(e && e.message === 'picture_too_big' ? 'That picture could not be made small enough. Try another one.' : plainError(e), 'error'); }
+    finally { if (btn.isConnected) { btn.disabled = false; btn.classList.remove('working'); } }
+  });
+  renderPic();
+  const offMe = on('me', renderPic);
+
+  /* text size: three letters A in three sizes */
+  const sizeGroup = h('span', { class: 'mini-seg', role: 'radiogroup', 'aria-label': 'Text size' });
   function renderSizes() {
     clear(sizeGroup);
     for (const s of SIZES) {
-      const on = getTextSize() === s.value;
-      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(on), class: 'seg-btn' + (on ? ' on' : '') },
-        h('span', { class: 'seg-big size-' + s.value }, s.short), h('span', null, s.label));
+      const sel = getTextSize() === s.value;
+      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(sel), 'aria-label': s.label, 'data-tip': s.label, class: 'mini-seg-btn size-' + s.value + (sel ? ' on' : '') }, 'A');
       b.addEventListener('click', () => { setTextSize(s.value); renderSizes(); });
       sizeGroup.append(b);
     }
   }
   renderSizes();
 
-  /* my picture */
-  const picBox = h('div', { class: 'pic-row' });
-  const picInput = h('input', { type: 'file', accept: 'image/*', hidden: true });
-  function renderPic() {
-    const choose = h('button', { type: 'button', class: 'btn btn-primary' }, icon('image', 18), S.myAvatar ? 'Change picture' : 'Choose a picture');
-    choose.addEventListener('click', () => picInput.click());
-    const kids = [myAvatar('xl'), h('div', { class: 'stack' }, h('div', { class: 'row' }, choose), picInput)];
-    if (S.myAvatar) {
-      const rm = h('button', { type: 'button', class: 'btn btn-ghost' }, 'Remove');
-      rm.addEventListener('click', async () => {
-        try { await busy(rm, 'Removing...', clearMyAvatar); toast('Your picture was removed.'); } catch (e) { toast(plainError(e), 'error'); }
-      });
-      kids[1].firstChild.append(rm);
-    }
-    picBox.replaceChildren(...kids);
-  }
-  picInput.addEventListener('change', async () => {
-    const f = picInput.files[0];
-    picInput.value = '';
-    if (!f) return;
-    const btn = picBox.querySelector('.btn-primary');
-    try { await busy(btn, 'Saving...', () => setMyAvatar(f)); toast('Your picture is saved.'); }
-    catch (e) { toast(e && e.message === 'picture_too_big' ? 'That picture could not be made small enough. Try another one.' : plainError(e), 'error'); }
+  /* sounds and GIFs: switches */
+  const soundSwitch = toggleSwitch({ checked: getSounds(), label: 'Sounds', onChange: (v) => { setSounds(v); if (v) play('received'); } });
+  const trySounds = iconBtn('play', 'Play the sounds', { size: 18, className: 'small' });
+  trySounds.addEventListener('click', () => {
+    ['sent', 'delivered', 'read', 'received', 'connected'].forEach((n, i) => setTimeout(() => play(n, { force: true }), i * 900));
   });
-  renderPic();
-  const offMe = on('me', renderPic);
-
-  /* sounds */
-  const soundGroup = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Sounds' });
-  function renderSounds() {
-    clear(soundGroup);
-    for (const opt of [{ on: true, label: 'On' }, { on: false, label: 'Off' }]) {
-      const sel = getSounds() === opt.on;
-      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(sel), class: 'seg-btn' + (sel ? ' on' : '') },
-        h('span', { class: 'seg-big' }, opt.label));
-      b.addEventListener('click', () => { setSounds(opt.on); renderSounds(); if (opt.on) play('received'); });
-      soundGroup.append(b);
-    }
-  }
-  renderSounds();
-
-  /* GIFs and stickers: off until turned on */
-  const funGroup = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'GIFs and stickers' });
-  function renderFun() {
-    clear(funGroup);
-    for (const opt of [{ on: true, label: 'On' }, { on: false, label: 'Off' }]) {
-      const sel = getGifs() === opt.on;
-      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(sel), class: 'seg-btn' + (sel ? ' on' : '') },
-        h('span', { class: 'seg-big' }, opt.label));
-      b.addEventListener('click', () => {
-        setGifs(opt.on);
-        renderFun();
-      });
-      funGroup.append(b);
-    }
-  }
-  renderFun();
+  const funSwitch = toggleSwitch({ checked: getGifs(), label: 'GIFs and stickers', onChange: (v) => setGifs(v) });
   const funHelp = 'Stickers come with Commu: nothing is fetched from outside. ' + (S.gifsServer
     ? 'GIFs come from GIPHY, through the Commu server: GIPHY sees the words you search, never who you are. The GIF you pick is locked and sent like a photo, so your friend\'s phone never contacts GIPHY.'
     : 'GIF search is not set up on this server, so only stickers are offered.');
-  const tryBtn = h('button', { type: 'button', class: 'btn btn-ghost small' }, icon('sound', 18), 'Play the sounds');
-  tryBtn.addEventListener('click', () => {
-    ['sent', 'delivered', 'read', 'received', 'connected'].forEach((n, i) => setTimeout(() => play(n, { force: true }), i * 900));
-  });
 
-  /* invites: the LINKS, with Copy link and Cancel */
-  const invites = createInvitePanel({ createLabel: 'Make an invite link' });
-
-  /* devices */
-  const sessionList = h('div', { class: 'stack' });
-  async function loadSessions() {
-    let list = [];
-    try { list = await get('/api/sessions'); } catch (e) { toast(plainError(e), 'error'); }
-    clear(sessionList);
-    for (const s of list) {
-      const row = h('div', { class: 'row-item' },
-        h('div', { class: 'grow' }, h('div', null, s.label || 'A device'),
-          h('div', { class: 'muted' }, s.current ? 'This device, in use now' : 'Last used ' + sessionDate.format(new Date(s.last_seen)))));
-      if (!s.current) {
-        const b = h('button', { type: 'button', class: 'btn btn-ghost small danger-text', 'aria-label': 'Sign out ' + (s.label || 'that device') }, 'Sign out');
-        b.addEventListener('click', async () => {
-          try { await del('/api/sessions/' + s.id); await loadSessions(); } catch (e) { toast(plainError(e), 'error'); }
-        });
-        row.append(b);
-      } else row.append(h('span', { class: 'chip chip-ok' }, 'This device'));
-      sessionList.append(row);
-    }
+  /* invites and devices: rows that open a dialog, with a count */
+  const inviteCount = h('span', { class: 'set-value' });
+  async function countInvites() {
+    try { const n = (await get('/api/invites')).length; inviteCount.textContent = n ? n + ' open' : ''; } catch (e) { inviteCount.textContent = ''; }
   }
-
-  const addDevice = h('button', { type: 'button', class: 'btn btn-primary' }, icon('device', 18), 'Add a phone or tablet');
-  addDevice.addEventListener('click', () => openAddDevice({ onLinked: loadSessions }));
+  const offInvites = on('invites', countInvites);
+  const deviceCount = h('span', { class: 'set-value' });
+  const showDevices = (n) => { deviceCount.textContent = n ? String(n) : ''; };
+  get('/api/sessions').then((l) => showDevices(l.length)).catch(() => {});
 
   /* history */
-  const stats = h('div', { class: 'muted' }, 'Counting...');
+  const historyRow = settingRow({ iconName: 'database', label: 'Your history', sub: 'Counting...', end: [],
+    helpText: 'The server holds your messages only as locked data. It cannot read them. Clearing a conversation erases it for both people.', helpLabel: 'About stored history' });
+  const historySize = h('span', { class: 'set-value' });
+  historyRow.insertBefore(historySize, null);
   async function loadStats() {
     try {
       const s = await get('/api/stats');
       const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
       const files = s.files || 0, fileBytes = s.file_bytes || 0;
-      clear(stats).append(h('ul', { class: 'stat-list' },
-        h('li', null, h('span', null, n(s.conversations, 'conversation', 'conversations'))),
-        h('li', null, h('span', null, n(s.messages, 'message', 'messages')), h('strong', null, fmtBytes(s.bytes))),
-        h('li', null, h('span', null, n(files, 'photo, video or voice message', 'photos, videos and voice messages')), h('strong', null, fmtBytes(fileBytes))),
-        h('li', { class: 'stat-total' }, h('span', null, 'In all, locked'), h('strong', null, fmtBytes(s.bytes + fileBytes)))));
-    } catch (e) { stats.textContent = ''; }
+      historyRow.setSub(n(s.messages, 'message', 'messages') + ' · ' + n(files, 'photo, video or voice message', 'photos, videos and voice messages'));
+      historySize.textContent = fmtBytes(s.bytes + fileBytes);
+    } catch (e) { historyRow.setSub(''); }
   }
-  const clearBtn = h('button', { type: 'button', class: 'btn btn-danger-outline' }, icon('trash', 18), 'Clear all conversations');
-  clearBtn.addEventListener('click', async () => {
+  async function clearEverything() {
     const ok = await confirmDialog({
       title: 'Erase all conversations?',
       message: 'Every conversation is erased for you and for the people you talked to, on the server and on their devices. This cannot be undone.',
@@ -203,52 +200,46 @@ export function createSettings({ onLock, onSignOut }) {
     });
     if (!ok) return;
     try { await clearAll(); toast('Everything was erased.'); loadStats(); } catch (e) { toast(plainError(e), 'error'); }
-  });
+  }
 
-  const back = h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to all conversations', onclick: goList }, icon('back', 22));
+  const back = iconBtn('back', 'Back to all conversations', { tip: 'Back', size: 22, className: 'back-btn', onClick: goList });
 
   el.append(
     h('header', { class: 'pane-head' }, back, h('h1', null, 'Settings')),
     h('div', { class: 'pane-scroll' },
-      section('Text size', h('p', { class: 'muted' }, 'Makes every word in Commu bigger. Saved on this device.'), sizeGroup),
-      section('Your picture',
-        h('div', { class: 'card-sub' }, labelWithHelp('Seen by the people you chat with',
-          'Your picture is locked like your photos: only the people you have a conversation with can see it, not the server. It is made square and small before it is sent.', 'About your picture')),
-        picBox),
-      section('GIFs and stickers',
-        h('div', { class: 'card-sub' }, labelWithHelp('Adds a smiley button next to the message box', funHelp, 'About GIFs and stickers')),
-        h('p', { class: 'muted' }, 'Saved on this device.'), funGroup),
-      section('Notifications', notificationSection()),
-      section('Sounds', h('p', { class: 'muted' }, 'A short sound when you send a message, when it arrives and is read, when a message comes in, and when a new chat starts. Saved on this device.'),
-        soundGroup, h('div', null, tryBtn)),
-      section('Invite someone',
-        h('div', { class: 'card-sub' }, labelWithHelp('Invite links',
-          'Send the link to a friend. When they open it, your chat starts: they make an account if they do not have one yet. It works once and expires after 48 hours. You can have up to 3 open links at a time. Only invite people you trust.', 'About invite links')),
-        invites.el),
-      section('Your devices',
-        h('div', { class: 'card-sub' }, labelWithHelp('Signed in on',
-          'Every device where you are signed in, with your whole history. To add a phone or tablet without typing anything on it, press "Add a phone or tablet" and scan the code with its camera. You can also simply sign in there with your name and password.', 'About devices')),
-        sessionList, h('div', null, addDevice)),
-      section('Your history',
-        h('div', { class: 'card-sub' }, labelWithHelp('Stored on the server',
-          'The server holds your messages only as locked data. It cannot read them. Clearing a conversation erases it for both people.', 'About stored history')),
-        stats, h('div', null, clearBtn)),
-      section('Your password',
-        h('div', { class: 'card-sub' }, labelWithHelp('Nobody can reset it',
-          'Your password locks your key, and only you know it. Not even the person who runs Commu can reset it. If you forget it, you will need a new account, and the chats of this one stay locked for good.', 'About your password')),
-        h('p', { class: 'muted' }, 'Keep your password written down somewhere safe at home.'),
-        h('div', null, h('button', { type: 'button', class: 'btn btn-ghost', onclick: openChangePassword }, icon('lock', 18), 'Change password')),
-        h('p', null, h('a', { href: '/security.html', target: '_blank', rel: 'noopener' }, 'How Commu keeps your chats private')),
-        h('p', { class: 'source-line' }, icon('code', 18), h('span', null, 'Commu is open source. '),
-          h('a', { href: 'https://github.com/Fantasim/commu', target: '_blank', rel: 'noopener noreferrer' }, 'See its code on GitHub'))),
-      section('This device',
-        h('p', { class: 'muted' }, 'Signed in as ' + S.me.username + '.'),
-        h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'btn btn-ghost', onclick: onLock }, icon('lock', 18), 'Lock now'),
-          h('button', { type: 'button', class: 'btn btn-ghost', onclick: onSignOut }, 'Sign out')))
+      h('div', { class: 'set-page' },
+        profile,
+        settingGroup('Appearance', [
+          settingRow({ iconName: 'text', label: 'Text size', sub: 'Bigger words on this device', end: [sizeGroup] })
+        ]),
+        settingGroup('Chats', [
+          notificationRow(),
+          settingRow({ iconName: 'sound', tint: 'amber', label: 'Sounds', sub: 'When messages go, arrive and are read', end: [trySounds, soundSwitch] }),
+          settingRow({ iconName: 'smile', tint: 'purple', label: 'GIFs and stickers', sub: 'Adds a button next to the message box', end: [funSwitch], helpText: funHelp, helpLabel: 'About GIFs and stickers' })
+        ]),
+        settingGroup('People and devices', [
+          settingRow({ iconName: 'link', tint: 'mint', label: 'Invite links', sub: 'Links that start a chat with you', end: [inviteCount], onClick: () => openNewConversation() }),
+          settingRow({ iconName: 'device', tint: 'blue', label: 'Your devices', sub: 'Where you are signed in', end: [deviceCount], onClick: () => openDevices(showDevices) }),
+          settingRow({ iconName: 'userPlus', tint: 'blue', label: 'Add a phone or tablet', sub: 'Scan a code, nothing to type there', onClick: () => openAddDevice({ onLinked: () => get('/api/sessions').then((l) => showDevices(l.length)).catch(() => {}) }) })
+        ]),
+        settingGroup('Privacy', [
+          settingRow({ iconName: 'key', tint: 'amber', label: 'Change password', sub: 'Nobody can reset it. Keep it written down at home.', onClick: openChangePassword }),
+          settingRow({ iconName: 'shield', tint: 'mint', label: 'How Commu keeps chats private', external: true, onClick: () => window.open('/security.html', '_blank', 'noopener') })
+        ], { helpText: 'Your password locks your key, and only you know it. Not even the person who runs Commu can reset it. If you forget it, you will need a new account, and the chats of this one stay locked for good.', helpLabel: 'About your password' }),
+        settingGroup('Storage', [
+          historyRow,
+          settingRow({ iconName: 'trash', label: 'Clear all conversations', danger: true, onClick: clearEverything })
+        ]),
+        settingGroup('This device', [
+          settingRow({ iconName: 'lock', label: 'Lock now', sub: 'Your password is needed to open Commu again', onClick: onLock }),
+          settingRow({ iconName: 'logout', label: 'Sign out', danger: true, onClick: onSignOut })
+        ]),
+        h('p', { class: 'set-foot' }, h('span', null, 'Signed in as ' + S.me.username), h('span', { 'aria-hidden': 'true' }, '·'),
+          h('span', null, 'Commu is open source'), h('span', { 'aria-hidden': 'true' }, '·'),
+          h('a', { href: 'https://github.com/Fantasim/commu', target: '_blank', rel: 'noopener noreferrer' }, 'See the code')))
     )
   );
-  loadSessions();
+  countInvites();
   loadStats();
-  return { el, destroy() { offMe(); } };
+  return { el, destroy() { offMe(); offInvites(); } };
 }

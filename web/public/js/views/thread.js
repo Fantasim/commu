@@ -6,7 +6,7 @@ import { canRecord, startRecording, fmt as fmtDur } from '../voice.js';
 import { copyText } from '../dom.js';
 import { createFunPanel } from './funpicker.js';
 import { getGifs } from '../prefs.js';
-import { help, menu, confirmDialog, toast, openDialog } from '../ui.js';
+import { help, menu, confirmDialog, toast, openDialog, iconBtn } from '../ui.js';
 import { get, plainError } from '../api.js';
 import { messageContent, progressLine, firstUrl, codeBlock } from './content.js';
 import { openGallery } from './gallery.js';
@@ -302,7 +302,7 @@ export function createComposer(convId, { compact = false } = {}) {
     class: 'input composer-input', rows: '1', maxlength: String(MAX_CHARS), 'aria-label': 'Write a message to ' + conv.peer.username,
     placeholder: 'Write a message...', enterkeyhint: 'send', autocomplete: 'off', spellcheck: 'true'
   });
-  const sendBtn = h('button', { type: 'submit', class: 'btn btn-primary composer-send', 'aria-label': 'Send' }, icon('send', 20), h('span', null, 'Send'));
+  const sendBtn = h('button', { type: 'submit', class: 'btn btn-primary composer-send', 'aria-label': 'Send', 'data-tip': 'Send', 'data-tip-pos': 'top' }, icon('send', 20));
   const picker = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
   const tray = h('div', { class: 'tray', hidden: true });
   const previewBox = h('div', { class: 'compose-preview', hidden: true });
@@ -312,7 +312,7 @@ export function createComposer(convId, { compact = false } = {}) {
   let previewTimer = 0;
 
   const plus = menu({
-    iconName: 'plus', ariaLabel: 'Add a photo, video or code', className: 'icon-btn composer-plus',
+    iconName: 'plus', ariaLabel: 'Add a photo, video or code', tip: 'Photo, video or code', tipPos: 'top', className: 'icon-btn composer-plus', iconSize: 24,
     items: [
       { label: 'Photo or video', icon: 'image', onSelect: () => picker.click() },
       { label: 'Code', icon: 'code', onSelect: () => openCodeDialog(convId) },
@@ -328,11 +328,11 @@ export function createComposer(convId, { compact = false } = {}) {
 
   // Voice messages: when the box is empty the round button is a microphone.
   const voiceOk = canRecord();
-  const micBtn = h('button', { type: 'button', class: 'btn btn-primary composer-send composer-mic', 'aria-label': 'Record a voice message', title: 'Record a voice message', hidden: !voiceOk }, icon('mic', 22));
+  const micBtn = h('button', { type: 'button', class: 'btn btn-primary composer-send composer-mic', 'aria-label': 'Record a voice message', 'data-tip': 'Voice message', 'data-tip-pos': 'top', hidden: !voiceOk }, icon('mic', 22));
   const recTime = h('span', { class: 'rec-time' }, '0:00');
   const recBars = Array.from({ length: 24 }, () => h('i'));
   const recCancel = h('button', { type: 'button', class: 'btn btn-ghost rec-cancel', 'aria-label': 'Delete this recording' }, icon('trash', 20), h('span', null, 'Delete'));
-  const recSend = h('button', { type: 'button', class: 'btn btn-primary composer-send rec-send', 'aria-label': 'Send voice message' }, icon('send', 20));
+  const recSend = h('button', { type: 'button', class: 'btn btn-primary composer-send rec-send', 'aria-label': 'Send voice message', 'data-tip': 'Send', 'data-tip-pos': 'top' }, icon('send', 20));
   const recBar = h('div', { class: 'rec-bar', role: 'status', 'aria-label': 'Recording a voice message' }, recCancel,
     h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), recTime, h('span', { class: 'rec-level', 'aria-hidden': 'true' }, recBars), recSend);
 
@@ -341,7 +341,7 @@ export function createComposer(convId, { compact = false } = {}) {
   const editBox = h('div', { class: 'edit-strip', hidden: true });
 
   // GIFs and stickers (only when turned on in Settings): a smiley inside the message box opens the panel.
-  const funBtn = h('button', { type: 'button', class: 'composer-fun', 'aria-label': 'GIFs and stickers', 'aria-expanded': 'false', title: 'GIFs and stickers', hidden: compact || !getGifs() }, icon('sticker', 22));
+  const funBtn = h('button', { type: 'button', class: 'composer-fun', 'aria-label': 'GIFs and stickers', 'aria-expanded': 'false', 'data-tip': 'GIFs and stickers', 'data-tip-pos': 'top', hidden: compact || !getGifs() }, icon('smile', 22));
   const field = h('div', { class: 'composer-field' }, area, funBtn);
   let fun = null;
 
@@ -644,9 +644,9 @@ export function createThread(convId) {
   /* search in this conversation: the whole history is opened here and searched on this device */
   const sInput = h('input', { type: 'search', class: 'input search-input', placeholder: 'Search in this chat', 'aria-label': 'Search in this conversation', enterkeyhint: 'search', autocomplete: 'off' });
   const sCount = h('span', { class: 'search-count', 'aria-live': 'polite' });
-  const sUp = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Earlier match', title: 'Earlier match' }, icon('chevronUp', 20));
-  const sDown = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Later match', title: 'Later match' }, icon('chevronDown', 20));
-  const sClose = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close search', title: 'Close search' }, icon('close', 20));
+  const sUp = iconBtn('chevronUp', 'Earlier match', { size: 20 });
+  const sDown = iconBtn('chevronDown', 'Later match', { size: 20 });
+  const sClose = iconBtn('close', 'Close search', { size: 20 });
   const searchBar = h('div', { class: 'search-bar', role: 'search', hidden: true }, icon('search', 18), sInput, sCount, sUp, sDown, sClose);
   let hits = [];
   let at = -1;
@@ -702,7 +702,7 @@ export function createThread(convId) {
   const dot = h('span', { class: 'dot-online', 'aria-hidden': 'true', hidden: true });
   const headAv = h('span', { class: 'conv-av' }, peerAvatar(conv), dot);
   const trust = h('span', { class: 'trust' });
-  const chip = h('button', { type: 'button', class: 'trust-btn', 'aria-expanded': 'false', title: 'Safety number' }, trust);
+  const chip = h('button', { type: 'button', class: 'trust-btn', 'aria-expanded': 'false', 'data-tip': 'Safety number' }, trust);
   const typingLine = h('span', { class: 'typing-line', hidden: true }, 'typing', h('span', { class: 'typing-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')));
   const titleBox = h('div', { class: 'thread-title' }, h('h1', null, name), h('div', { class: 'thread-sub' }, typingLine, presence, chip));
   function renderTyping() { // takes the place of the status line, so nothing moves
@@ -780,7 +780,7 @@ export function createThread(convId) {
   const sizeItems = SIZES.map((s) => ({ label: s.label + ' (' + s.short + ')', checked: getTextSize() === s.value, onSelect: () => setTextSize(s.value) }));
 
   const more = menu({
-    label: 'More', iconName: 'more', ariaLabel: 'More options for this conversation', className: 'head-act',
+    iconName: 'more', ariaLabel: 'More options for this conversation', tip: 'More', className: 'icon-btn head-act', iconSize: 22,
     items: [
       { label: 'Search in this chat', icon: 'search', onSelect: openSearch },
       { label: 'Photos, videos and links', icon: 'gallery', onSelect: () => openGallery(convId) },
@@ -791,19 +791,21 @@ export function createThread(convId) {
     ]
   });
 
-  // Labelled buttons, compact: on a phone the word sits under the icon.
-  function callBtn(kind, label, long, video) {
-    return h('button', {
-      type: 'button', class: 'btn btn-ghost call-btn head-act', 'aria-label': long + ' with ' + name, title: long,
-      onclick: () => { if (getCall()) toast('You are already in a call.'); else startCall(convId, video); }
-    }, icon(kind, 22), h('span', null, label));
+  // Round icon buttons, named in a tooltip (and for screen readers, with the person's name).
+  function callBtn(kind, long, video) {
+    return iconBtn(kind, long + ' with ' + name, {
+      tip: long, className: 'head-act call-btn',
+      onClick: () => { if (getCall()) toast('You are already in a call.'); else startCall(convId, video); }
+    });
   }
 
   const head = h('header', { class: 'thread-head' },
     h('button', { type: 'button', class: 'icon-btn back-btn', 'aria-label': 'Back to all conversations', onclick: goList }, icon('back', 24)),
     headAv,
     titleBox,
-    h('div', { class: 'thread-actions' }, callBtn('phone', 'Call', 'Voice call', false), callBtn('video', 'Video', 'Video call', true), more));
+    h('div', { class: 'thread-actions' }, callBtn('phone', 'Voice call', false), callBtn('video', 'Video call', true),
+      iconBtn('search', 'Search in this chat', { tip: 'Search', size: 21, className: 'head-act only-wide-flex', onClick: () => openSearch() }),
+      h('span', { class: 'head-sep only-wide-flex', 'aria-hidden': 'true' }), more));
   chip.addEventListener('click', () => togglePanel());
 
   const el = h('div', { class: 'thread' }, head, searchBar, panel, list.el, composer);

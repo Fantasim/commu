@@ -3,7 +3,7 @@
 import { h, icon, clear, avatar, listStamp } from '../dom.js';
 import { S, on, convsSorted, acceptRequest, declineRequest, cancelRequest, isTyping } from '../store.js';
 import { plainError } from '../api.js';
-import { menu, toast, busy } from '../ui.js';
+import { menu, toast, busy, iconBtn } from '../ui.js';
 import { openConv, openSettings } from '../router.js';
 import { getTextSize, setTextSize, SIZES } from '../prefs.js';
 import { createThread } from './thread.js';
@@ -20,7 +20,13 @@ export function mountShell(root, { onLock, onSignOut }) {
   const list = h('ul', { class: 'conv-list', 'aria-label': 'Conversations' });
   const sideStart = h('div', { class: 'side-start only-narrow' });
   const sideEmpty = h('p', { class: 'side-empty only-wide' }, 'Your conversations will show up here.');
-  const newBtn = h('button', { type: 'button', class: 'btn btn-primary new-btn', onclick: () => openNewConversation() }, icon('plus', 18), h('span', null, 'New'));
+  const newBtn = iconBtn('userPlus', 'Add someone', { onClick: () => openNewConversation() });
+  // Searching the list by name: shown once there are enough conversations for it to help.
+  const searchInput = h('input', { type: 'search', class: 'side-search-input', placeholder: 'Search', 'aria-label': 'Search conversations by name', autocomplete: 'off', enterkeyhint: 'search' });
+  const searchBox = h('label', { class: 'side-search', hidden: true }, icon('search', 18), searchInput);
+  const noMatch = h('p', { class: 'side-empty', hidden: true }, 'Nobody by that name.');
+  searchInput.addEventListener('input', () => renderList());
+  searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape' && searchInput.value) { e.preventDefault(); searchInput.value = ''; renderList(); } });
   const pane = h('main', { class: 'pane' });
   const banner = createCallBanner();
 
@@ -31,11 +37,12 @@ export function mountShell(root, { onLock, onSignOut }) {
     const inc = S.requests.incoming;
     const out = S.requests.outgoing;
     reqBox.hidden = !inc.length && !out.length;
+    listTitle.hidden = !S.convs.size || reqBox.hidden;
     if (reqBox.hidden) return;
     reqBox.append(h('h2', { class: 'side-title' }, 'Requests'));
     for (const r of inc) {
-      const accept = h('button', { type: 'button', class: 'btn btn-primary small', 'aria-label': 'Accept ' + r.username }, 'Accept');
-      const decline = h('button', { type: 'button', class: 'btn btn-ghost small', 'aria-label': 'Decline ' + r.username }, 'Decline');
+      const accept = h('button', { type: 'button', class: 'btn btn-primary pill', 'aria-label': 'Accept ' + r.username }, 'Accept');
+      const decline = iconBtn('close', 'Decline ' + r.username, { tip: 'Decline', size: 18, className: 'small' });
       accept.addEventListener('click', async () => {
         try {
           const conv = await busy(accept, 'Accepting...', () => acceptRequest(r.id));
@@ -45,18 +52,18 @@ export function mountShell(root, { onLock, onSignOut }) {
       decline.addEventListener('click', async () => {
         try { await busy(decline, 'Declining...', () => declineRequest(r.id)); } catch (e) { toast(plainError(e), 'error'); }
       });
-      reqBox.append(h('div', { class: 'req' },
-        h('div', { class: 'req-who' }, avatar(r.username), h('span', { class: 'req-text' }, h('strong', null, r.username), ' wants to chat')),
-        h('div', { class: 'req-actions' }, accept, decline)));
+      reqBox.append(h('div', { class: 'req' }, avatar(r.username),
+        h('span', { class: 'req-text' }, h('strong', null, r.username), h('span', null, 'wants to chat')),
+        accept, decline));
     }
     for (const r of out) {
-      const cancel = h('button', { type: 'button', class: 'btn btn-ghost small', 'aria-label': 'Cancel request to ' + r.username }, 'Cancel');
+      const cancel = iconBtn('close', 'Cancel request to ' + r.username, { tip: 'Cancel request', size: 18, className: 'small' });
       cancel.addEventListener('click', async () => {
         try { await busy(cancel, 'Cancelling...', () => cancelRequest(r.id)); } catch (e) { toast(plainError(e), 'error'); }
       });
-      reqBox.append(h('div', { class: 'req wait' },
-        h('div', { class: 'req-who' }, h('span', { class: 'req-icon' }, icon('clock', 20)), h('span', { class: 'req-text' }, 'Waiting for ', h('strong', null, r.username))),
-        h('div', { class: 'req-actions' }, cancel)));
+      reqBox.append(h('div', { class: 'req wait' }, h('span', { class: 'req-icon' }, icon('clock', 20)),
+        h('span', { class: 'req-text' }, h('strong', null, r.username), h('span', null, 'has not accepted yet')),
+        cancel));
     }
   }
 
@@ -64,9 +71,13 @@ export function mountShell(root, { onLock, onSignOut }) {
 
   function renderList() {
     clear(list);
-    const convs = convsSorted();
-    listTitle.hidden = !convs.length;
-    sideEmpty.hidden = convs.length > 0;
+    const all = convsSorted();
+    searchBox.hidden = all.length < 5 && !searchInput.value;
+    const q = searchBox.hidden ? '' : searchInput.value.trim().toLowerCase();
+    const convs = q ? all.filter((c) => c.peer.username.toLowerCase().includes(q)) : all;
+    listTitle.hidden = !convs.length || reqBox.hidden; // a title only to set the list apart from requests above it
+    sideEmpty.hidden = all.length > 0;
+    noMatch.hidden = !q || convs.length > 0;
     for (const c of convs) {
       const current = S.route.name === 'chat' && S.route.conv === c.id;
       const name = c.peer.username;
@@ -104,7 +115,7 @@ export function mountShell(root, { onLock, onSignOut }) {
   const sizeItems = () => SIZES.map((s) => ({ label: s.label + ' (' + s.short + ')', checked: getTextSize() === s.value, onSelect: () => setTextSize(s.value) }));
   function buildMenu() {
     return menu({
-      iconName: 'more', ariaLabel: 'Menu', className: 'icon-btn',
+      iconName: 'more', ariaLabel: 'Menu', className: 'icon-btn', iconSize: 22,
       items: [
         { label: 'Add someone', icon: 'userPlus', onSelect: () => openNewConversation() },
         { label: 'Settings', icon: 'gear', onSelect: openSettings },
@@ -120,13 +131,15 @@ export function mountShell(root, { onLock, onSignOut }) {
   window.addEventListener('commu:textsize', renderMenu);
 
   const footer = h('footer', { class: 'side-foot' });
-  const renderFooter = () => { footer.replaceChildren(myAvatar('sm'), h('span', null, 'Signed in as ' + S.me.username)); };
+  const settingsBtn = iconBtn('gear', 'Settings', { onClick: openSettings, tipPos: 'top' });
+  const renderFooter = () => { footer.replaceChildren(myAvatar('sm'), h('span', { class: 'side-me' }, S.me.username), settingsBtn); };
   renderFooter();
   const sidebar = h('aside', { class: 'sidebar' },
     h('header', { class: 'side-head' },
       h('div', { class: 'brand' }, h('span', { class: 'brand-mark small' }, icon('lock', 18)), h('span', { class: 'brand-name' }, 'Commu')),
       h('div', { class: 'side-actions' }, newBtn, menuHost)),
-    h('nav', { class: 'side-scroll', 'aria-label': 'Requests and conversations' }, pushBanner(), reqBox, listTitle, list, sideEmpty, sideStart),
+    searchBox,
+    h('nav', { class: 'side-scroll', 'aria-label': 'Requests and conversations' }, pushBanner(), reqBox, listTitle, list, noMatch, sideEmpty, sideStart),
     footer);
 
   const app = h('div', { class: 'app', 'data-view': 'list' }, sidebar, pane);

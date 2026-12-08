@@ -4,8 +4,9 @@
 > same server as MySpace (`notes.arysociety.com`).
 >
 > **Who uses it:** friends of Louis, some of them elderly. Every screen is judged against that: text never smaller
-> than 13px (body 16–17px), plain words, labelled buttons, long explanations live in tooltips or help popovers
-> (never in the main view), styled scrollbars and menus, works on a phone.
+> than 13px (body 16–17px), plain words, main actions keep their words (Copy link, Send request, Accept), toolbar
+> actions are round icon buttons named by the shared tooltip, long explanations live in (i) help popovers (never in
+> the main view), styled scrollbars and menus, works on a phone.
 
 ## Quick reference
 
@@ -30,7 +31,10 @@ no external requests (fonts are the system stack), WebCrypto only.
 - Config only through environment variables, read once in `internal/config`.
 - Migrations: `migrations/NNNN_name.sql`, embedded, applied in order at startup, never edited once released.
 - Never log request bodies, auth proofs, tokens or cookies.
-- Frontend sizes in `rem`; nothing under `0.8125rem` (13px). Long help text goes in a tooltip/popover component.
+- Frontend sizes in `rem`; nothing under `0.8125rem` (13px). Long help text goes in `help()` (an (i) popover).
+- Icon-only buttons: `iconBtn()` in `js/ui.js`, or any element with `aria-label` plus `data-tip="Word"`: one shared
+  tooltip shows it on hover, keyboard focus and press-and-hold (`data-tip-pos="top"` for buttons at the bottom).
+  No native `title` tooltips. Settings-style lists use `settingGroup()` / `settingRow()` / `toggleSwitch()`.
 - Tests next to the code (`_test.go`).
 
 ## Layout
