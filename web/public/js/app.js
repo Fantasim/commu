@@ -141,7 +141,8 @@ async function start(ctx) {
   S.me = ctx.user;
   S.pub = ctx.pub;
   S.priv = ctx.priv;
-  const invite = ctx.conversation ? null : rememberedInvite(); // a new account already has its chat
+  // A new account already used its invite: it has its chat, or (an operator's invite) nothing to accept.
+  const invite = ctx.conversation || ctx.registered ? null : rememberedInvite();
   forget(INVITE_KEY);
   try {
     await loadAll();

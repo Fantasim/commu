@@ -184,7 +184,7 @@ export function showAuth(root, { onSignedIn, mode: startMode = 'signin', invite 
           const pub = me.pub || mat.body.pub;
           await saveIdentity({ username: me.user.username, pub, priv });
           rememberUser(me.user.username);
-          return { user: me.user, pub, priv, conversation: me.conversation || null };
+          return { user: me.user, pub, priv, conversation: me.conversation || null, registered: true };
         });
         onSignedIn(ctx);
       } catch (ex) { err.set(plainError(ex)); }
