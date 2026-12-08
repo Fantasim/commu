@@ -26,14 +26,14 @@ export async function redeemAndTell(token) {
 const INVITE_HELP = 'The first person to open the link starts a chat with you. If they have no account yet, they make one. A link works once and stops after 48 hours. Only send it to someone you trust.';
 
 /**
- * The "Add someone" content: two tabs, "Invite link" (the open links, the first made at once) and "Username"
+ * The "Add someone" content: two tabs, "Invite link" (the open links, and a button to make one) and "Username"
  * (for someone already on Commu). Used by the dialog and by the welcome card.
  */
-export function addSomeonePanel({ tab = 'invite', autoCreate = true } = {}) {
+export function addSomeonePanel({ tab = 'invite' } = {}) {
   const form = usernameRequestForm();
   const invitePanel = h('div', { class: 'stack' },
     h('p', { class: 'lead-text with-help' }, 'Send a link to one person. Your chat starts when they open it.', help(INVITE_HELP, 'About invite links')),
-    createInvitePanel({ autoCreate }).el);
+    createInvitePanel().el);
   const namePanel = h('div', { class: 'stack' },
     h('p', { class: 'lead-text' }, 'Already on Commu? Type their exact username. They accept, then you can chat.'),
     form.el);
@@ -46,7 +46,7 @@ export function addSomeonePanel({ tab = 'invite', autoCreate = true } = {}) {
 }
 
 /**
- * "Add someone": the invitation links (an open one is reused, else one is made) and, on its own tab, adding by
+ * "Add someone": the open invitation links (a new one only when asked for) and, on its own tab, adding by
  * username. Whoever opens a link starts a chat with you: they make an account if they have none, else the chat
  * opens for both (PROTOCOL.md 6).
  */

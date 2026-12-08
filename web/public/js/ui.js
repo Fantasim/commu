@@ -1,5 +1,6 @@
 // Reusable UI parts: tooltip, menu with submenus, dialog, confirm, toast, form field, busy button.
 import { h, icon, clear, append } from './dom.js';
+import { play } from './sounds.js';
 
 /* ---------- tooltip / help popover ---------- */
 
@@ -402,9 +403,9 @@ export function openDialog({ title, content, actions = [], dismissable = true, w
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); if (dismissable) close(); });
   dlg.addEventListener('mousedown', (e) => { if (dismissable && e.target === dlg) close(); });
   document.body.append(dlg);
-  // Initial focus: an explicit autofocus action, else the first real control, never a "?" or the Close button.
+  // Initial focus: an explicit autofocus action, else the first real control (or the chosen tab), never an (i) or Close.
   if (!dlg.querySelector('[autofocus]')) {
-    const first = dlg.querySelector('input:not([type=hidden]):not([readonly]), textarea:not([readonly]), select, a[href], button:not(.help-btn):not(.dlg-x):not([role=tab])');
+    const first = dlg.querySelector('input:not([type=hidden]):not([readonly]), textarea:not([readonly]), select, a[href], button:not(.help-btn):not(.dlg-x):not([role=tab]), [role=tab][aria-selected=true]');
     if (first) first.setAttribute('autofocus', '');
   }
   dlg.showModal();
@@ -470,6 +471,7 @@ export function toast(text, kind = 'info') {
 
   const same = [...host.children].find((x) => x._toast && !x._toast.leaving && x._toast.text === text);
   if (same) { same._toast.again(); return; }
+  if (kind === 'error') play('error');
 
   const t = h('div', { class: 'toast toast-' + kind },
     h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, icon(kind === 'error' ? 'alert' : 'check', 18)),

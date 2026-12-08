@@ -361,13 +361,6 @@ body:has(> #root > .shell) { overflow: hidden; overscroll-behavior: none; }
 .empty-pane h1 { margin: 0; font-size: 1.75rem; }
 .empty-pane p { margin: 0; }
 
-.call-banner-host:empty { display: none; }
-.call-banner {
-  display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 2.75rem; padding: .5rem 1rem; border: 0;
-  background: var(--mint-dim); color: var(--mint); font: 600 1rem var(--font); cursor: pointer; text-align: left;
-}
-.call-banner .dot { width: .65rem; height: .65rem; border-radius: 50%; background: var(--mint); flex: none; }
-.cb-return { margin-left: auto; text-decoration: underline; }
 
 /* ---------- thread ---------- */
 .thread { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -496,7 +489,9 @@ button.set-row:focus-visible { outline-offset: -.1875rem; }
 .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.1rem .9rem .2rem 1.5rem; }
 .dlg-head h2 { margin: 0; font-size: 1.3rem; font-weight: 650; letter-spacing: -.01em; }
 .dlg-desc { margin: 0; padding: 0 1.5rem; }
-.dlg-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: .75rem 1.5rem 1.5rem;
+/* flex-basis auto, not flex: 1 (= 0%): Safari resolves 0% against a dialog that only has a max-height as 0 and
+   squashes the body to a sliver. auto starts from the content and still shrinks (and scrolls) on a short screen. */
+.dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: .75rem 1.5rem 1.5rem;
   /* scroll shadows: a soft edge appears at the top/bottom only when there is more to scroll (works in Safari too) */
   background:
     linear-gradient(var(--surface) 30%, rgba(18, 26, 22, 0)) top / 100% 2.5rem no-repeat local,
@@ -527,38 +522,108 @@ button.set-row:focus-visible { outline-offset: -.1875rem; }
 .toast-x { flex: none; display: inline-flex; color: var(--muted-2); opacity: .7; padding: .25rem; }
 
 /* ---------- call ---------- */
-.call { position: fixed; inset: 0; z-index: 500; display: flex; flex-direction: column; gap: 1rem; padding: 1rem; background: #070C09; }
-.call-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; }
-.call-title { margin: 0; font-size: 1.25rem; }
-.call-time { margin-left: .6rem; font-weight: 400; color: var(--muted); }
-.call-body { flex: 1; min-height: 0; display: flex; gap: 1rem; }
-.call-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: .75rem; }
-.stage { position: relative; flex: 1; min-height: 12rem; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 1.25rem; background: #121C17; border: 1px solid var(--border); }
-.stage .remote { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
-.stage-ph { display: flex; flex-direction: column; align-items: center; gap: .6rem; padding: 1rem; text-align: center; }
-.stage-ph.over { position: relative; z-index: 1; }
+/* Full screen: the stage fills everything, the top bar and the controls float over it. Small (.mini): the same
+   element floats above the app, placed by a transform from js (cornerDrag). */
+.call { position: fixed; inset: 0; z-index: 500; overflow: hidden; background: #050907; color: #fff;
+  -webkit-user-select: none; user-select: none; }
+.stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: radial-gradient(120% 80% at 50% 30%, #17302A 0%, #0A1411 60%, #050907 100%); }
+.stage .remote { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; opacity: 0; transition: opacity .3s ease-out; }
+.stage .remote.contain { object-fit: contain; }
+.stage.has-video .remote { opacity: 1; }
+.stage-ph { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: .55rem; padding: 1rem; text-align: center;
+  margin-bottom: 8vh; text-shadow: 0 1px 8px rgba(0, 0, 0, .5); }
 .stage.has-video .stage-ph { display: none; }
-.stage-name { font-size: 1.375rem; font-weight: 500; }
-.call-status { color: var(--muted-2); font-size: .9375rem; }
-.self { position: absolute; right: 1rem; bottom: 1rem; z-index: 2; width: min(11rem, 36%); aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: .9rem; background: #1B2824; border: 1px solid #3A4A42; }
-.self video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
-.self-note { color: var(--muted-2); }
-.self-badge { position: absolute; left: .4rem; bottom: .3rem; padding: .1rem .45rem; border-radius: .4rem; background: rgba(0, 0, 0, .65); font-size: .8125rem; }
-.call-code { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; padding: .75rem 1rem; border-radius: .85rem; background: var(--surface-2); border: 1px solid var(--border); }
-.call-code-label { font-weight: 600; }
-.call-code-words { font-size: 1.125rem; }
-.call-chat { flex: 0 0 min(24rem, 38%); display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: 1.25rem; background: var(--surface-2); border: 1px solid var(--border); }
-.call-chat-head { display: flex; align-items: center; justify-content: space-between; padding: .5rem .5rem .5rem 1rem; border-bottom: 1px solid var(--border); }
-.call-chat-head h2 { margin: 0; font-size: 1.0625rem; }
-.call-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; }
-.ctl-wrap { display: flex; flex-direction: column; align-items: center; gap: .35rem; }
-.ctl { display: inline-flex; align-items: center; justify-content: center; width: 4rem; height: 4rem; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
-.ctl:hover { background: var(--raise); }
-.ctl.on { background: var(--text); color: var(--bg); }
-.ctl.danger { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
-.ctl:disabled { opacity: .45; cursor: not-allowed; }
-.ctl-label { font-size: .875rem; color: var(--muted-2); }
+.stage-name { margin-top: .6rem; font-size: 1.75rem; font-weight: 600; letter-spacing: -.01em; }
+.call-status { color: rgba(255, 255, 255, .78); font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
+.call.weak .call-status, .call.weak .call-sub { color: var(--amber, #F2C14E); }
+.ph-ring { position: relative; display: inline-flex; border-radius: 50%; }
+.ph-ring .av-xl { width: 7.5rem; height: 7.5rem; font-size: 3rem; }
+.ph-ring::after { content: ""; position: absolute; inset: -.5rem; border-radius: 50%; border: 2px solid rgba(127, 217, 176, .45); animation: ph-pulse 2.2s ease-out infinite; }
+.call .ph-ring::after { animation-play-state: paused; opacity: 0; }
+.call:not(.weak) .stage:not(.has-video) .ph-ring::after { animation-play-state: running; opacity: 1; }
+@keyframes ph-pulse { 0% { transform: scale(.94); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }
+
+/* my camera: a small tile that can be dragged to any corner; before the other camera arrives it fills the screen */
+.self { position: absolute; left: 0; top: 0; z-index: 2; width: 7rem; aspect-ratio: var(--self-ar, 3 / 4); overflow: hidden; border-radius: 1rem;
+  background: #1B2824; box-shadow: 0 8px 28px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .14); touch-action: none; cursor: grab; }
+.self.dragging { cursor: grabbing; transition: none; }
+.self.gliding, .call.mini.gliding { transition: transform .32s cubic-bezier(.2, .9, .3, 1.15); }
+.self video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.self video.mirror, .stage.solo .self video.mirror { transform: scaleX(-1); }
+.self.off video { opacity: 0; }
+.self-off { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, .7); }
+.self-mute, .mini-mute { position: absolute; display: inline-flex; padding: .3rem; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; }
+.self-mute { right: .35rem; bottom: .35rem; }
+.mini-mute { display: none; }
+.stage.solo .self { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; box-shadow: none; transform: none !important; cursor: default; z-index: 0; }
+.stage.solo .self video { filter: brightness(.55); }
+.stage.solo .self-mute { display: none; }
+
+/* top bar and controls, floating over the picture */
+.call-top { position: absolute; left: 0; right: 0; top: 0; z-index: 3; display: flex; align-items: center; gap: .5rem;
+  padding: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) 1.5rem max(.75rem, env(safe-area-inset-left));
+  background: linear-gradient(rgba(0, 0, 0, .55), transparent); transition: opacity .25s, transform .25s; }
+.call-id { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; visibility: hidden; }
+.stage.has-video ~ .call-top .call-id { visibility: visible; }
+.call-name { font-size: 1.0625rem; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-sub { font-size: .875rem; color: rgba(255, 255, 255, .8); font-variant-numeric: tabular-nums; }
+.call-top .icon-btn.call-ic { width: 2.75rem; height: 2.75rem; color: #fff; background: rgba(255, 255, 255, .12);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.call-top .icon-btn.call-ic:hover { background: rgba(255, 255, 255, .22); }
+.call-controls { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; justify-content: center; align-items: center; gap: 1rem;
+  padding: 2.5rem 1rem max(1.5rem, calc(env(safe-area-inset-bottom) + .75rem)); background: linear-gradient(transparent, rgba(0, 0, 0, .6));
+  transition: opacity .25s, transform .25s; }
+.ctl { display: inline-flex; align-items: center; justify-content: center; width: 3.75rem; height: 3.75rem; flex: none; border-radius: 50%; border: 0;
+  background: rgba(255, 255, 255, .16); color: #fff; cursor: pointer; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  transition: background-color .15s, transform .12s; }
+.ctl[hidden] { display: none; }
+.ctl:hover { background: rgba(255, 255, 255, .26); }
+.ctl:active { transform: scale(.94); }
+.ctl.on { background: #fff; color: #0B110E; }
+.ctl.danger { background: #E5484D; color: #fff; }
+.ctl.danger:hover { background: #F2555A; }
+.ctl.danger svg { transform: rotate(135deg); }
+.ctl:focus-visible, .call-ic:focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
+.call.idle .call-top { opacity: 0; transform: translateY(-.75rem); pointer-events: none; }
+.call.idle .call-controls { opacity: 0; transform: translateY(.75rem); pointer-events: none; }
+.call.idle { cursor: none; }
+
+/* the lock button's sheet */
+.sec-lead { display: flex; align-items: center; gap: .6rem; margin: 0; font-size: 1.0625rem; }
+.sec-lead svg { flex: none; color: var(--mint); }
+.sec-row, .sec-code { display: flex; flex-direction: column; gap: .3rem; padding: .85rem 1rem; border-radius: 1rem; background: var(--surface-2); }
+.sec-code p { margin: .25rem 0 0; }
+.sec-k { font-size: .875rem; color: var(--muted-2); }
+.sec-words { font-size: 1.25rem; letter-spacing: .02em; color: var(--text); }
+
+/* small: a floating window above the app; tap to come back, drag to move */
+.call.mini { inset: 0 auto auto 0; z-index: 450; width: 7.5rem; aspect-ratio: var(--ar, 3 / 4); max-height: 15rem; border-radius: 1.1rem; cursor: pointer;
+  touch-action: none; box-shadow: 0 12px 36px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .16); animation: mini-in .22s ease-out; }
+.call.mini.dragging { cursor: grabbing; }
+.call.mini .call-top, .call.mini .call-controls, .call.mini .self { display: none; }
+.call.mini .stage-ph { margin: 0; padding: .5rem; gap: .3rem; }
+.call.mini .ph-ring .av-xl { width: 3.25rem; height: 3.25rem; font-size: 1.4rem; }
+.call.mini .ph-ring::after { inset: -.3rem; }
+.call.mini .stage-name { margin-top: .2rem; font-size: .9375rem; max-width: 6.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call.mini .call-status { font-size: .8125rem; }
+.call.mini .mini-mute:not([hidden]) { display: inline-flex; left: .4rem; top: .4rem; z-index: 2; }
+.call.mini:focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
+@media (min-width: 720px) {
+  .call.mini { width: 13rem; max-height: 18rem; }
+  .call.mini.wide { width: 18rem; }
+  .self { width: 13rem; border-radius: 1.1rem; }
+  .ctl { width: 4rem; height: 4rem; }
+  .call-controls { gap: 1.25rem; }
+}
+@media (max-width: 719px) { .call.mini.wide { width: 11rem; } }
+.call.mini.is-voice, .call.mini:has(.stage:not(.has-video)) { width: 7rem; aspect-ratio: 4 / 5; }
+@keyframes mini-in { from { opacity: 0; scale: .85; } to { opacity: 1; scale: 1; } }
 body.in-call { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .ph-ring::after { animation: none !important; opacity: 0 !important; }
+  .self.gliding, .call.mini.gliding, .call.mini { transition: none; animation: none; }
+}
 
 /* ---------- long-form page (security.html) ---------- */
 .doc { min-height: 100dvh; padding: 2.5rem 1.5rem 4.5rem; display: flex; justify-content: center; }
@@ -607,7 +672,10 @@ body.in-call { overflow: hidden; }
 /* ---------- narrow screens: list and thread are separate screens ---------- */
 @media (max-width: 47.5rem) {
   /* On a phone a dialog is a sheet from the bottom, as tall as the screen allows; its buttons stay in view. */
-  dialog.dlg { width: 100vw; max-width: 100vw; max-height: 94vh; max-height: 94dvh; margin: auto 0 0; border-radius: 1.6rem 1.6rem 0 0;
+  /* Its bottom follows the part of the screen the keyboard leaves free (js/viewport.js): iPhone Safari does not shrink
+     the page for the keyboard, so a sheet pinned to the page bottom would hide its buttons behind it. */
+  dialog.dlg { width: 100vw; max-width: 100vw; max-height: 94vh; max-height: 94dvh; max-height: calc(var(--app-h, 100dvh) * .94);
+    inset: auto 0 calc(100% - var(--vv-top, 0px) - var(--app-h, 100%)) 0; margin: 0; border-radius: 1.6rem 1.6rem 0 0;
     border-left: 0; border-right: 0; border-bottom: 0; }
   dialog.dlg::before { content: ""; flex: none; align-self: center; width: 2.5rem; height: .3rem; margin-top: .5rem; border-radius: 1rem; background: rgba(255, 255, 255, .18); }
   .dlg-wide { width: 100vw; }
@@ -670,17 +738,6 @@ body.in-call { overflow: hidden; }
   .head-act svg { width: 22px; height: 22px; }
   .msgs { padding: .75rem; }
   .safety-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .call { padding: .75rem; gap: .6rem; }
-  .call-body { flex-direction: column; gap: .6rem; overflow: hidden; }
-  .call-main { gap: .5rem; }
-  .stage { min-height: 7rem; }
-  .stage-ph { gap: .3rem; padding: .5rem; }
-  .stage-ph .av-xl { width: 4.5rem; height: 4.5rem; font-size: 1.75rem; }
-  .self { width: 6.5rem; right: .5rem; bottom: .5rem; }
-  .call-code { padding: .5rem .75rem; }
-  .call-chat { flex: 0 1 44%; min-height: 11rem; }
-  .call-controls { gap: .75rem; }
-  .ctl { width: 3.5rem; height: 3.5rem; }
   .display { font-size: 1.9rem; }
   .doc h1 { font-size: 2rem; }
   .doc .hero p { font-size: 1.3rem; }

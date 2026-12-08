@@ -5,12 +5,13 @@ import { get } from './api.js';
 import * as socket from './ws.js';
 import { S, emit, on, getConvKey } from './store.js';
 import { toast } from './ui.js';
+import { play, loop } from './sounds.js';
 
 let call = null;          // the one active call, or null
 let iceCache = null;      // { servers, until }
 let statsTimer = null;
 let ringTimer = null;
-const ringer = makeRinger();
+let stopTone = null; // the ring (incoming) or the ringback (outgoing) while it plays
 
 export const getCall = () => call;
 
@@ -18,31 +19,70 @@ function notify() { emit('call:state', call); }
 
 function randomId() { return C.b64u(C.randomBytes(16)); }
 
-/* ---------- ring tone (WebAudio, no files) ---------- */
+/* ---------- ring tones (js/sounds.js) ---------- */
 
-function makeRinger() {
-  let ctx = null;
-  let timer = null;
-  function beep() {
-    try {
-      ctx = ctx || new (globalThis.AudioContext || globalThis.webkitAudioContext)();
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = 'sine';
-      o.frequency.value = 440;
-      g.gain.setValueAtTime(0.0001, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + 0.05);
-      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.6);
-      o.connect(g).connect(ctx.destination);
-      o.start();
-      o.stop(ctx.currentTime + 0.65);
-    } catch (e) { /* audio blocked until the person interacts; the dialog is still shown */ }
-  }
-  return {
-    start() { this.stop(); beep(); timer = setInterval(beep, 2200); },
-    stop() { clearInterval(timer); timer = null; }
-  };
+function startTone(name) { stopTones(); stopTone = loop(name); }
+function stopTones() { if (stopTone) { stopTone(); stopTone = null; } }
+
+/* ---------- the other person's voice ---------- */
+// One audio element for the whole call, owned here and not by the call screen: the voice keeps playing while the
+// call is small, while another screen is open and while the browser is in the background. (A <video> element on
+// the call screen used to carry the sound, and it stopped as soon as that screen closed or the page was hidden.)
+// The video elements on screen are always muted.
+
+const speaker = document.createElement('audio');
+speaker.autoplay = true;
+speaker.setAttribute('playsinline', '');
+speaker.hidden = true;
+
+function speakerOn(stream) {
+  if (!speaker.isConnected) document.body.append(speaker);
+  if (speaker.srcObject !== stream) speaker.srcObject = stream;
+  speaker.play().catch(() => { /* resumes on the next tap or when the page shows again */ });
 }
+function speakerOff() { speaker.pause(); speaker.srcObject = null; }
+
+/* ---------- screen awake, media keys ---------- */
+
+let wakeLock = null;
+let wakePending = false;
+async function keepAwake(want) {
+  try {
+    if (want && !wakeLock && !wakePending && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+      wakePending = true;
+      const lock = await navigator.wakeLock.request('screen');
+      wakePending = false;
+      if (!call) { lock.release().catch(() => {}); return; }
+      wakeLock = lock;
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+    } else if (!want && wakeLock) {
+      const lock = wakeLock;
+      wakeLock = null;
+      await lock.release();
+    }
+  } catch (e) { wakePending = false; /* not allowed here: the screen may dim */ }
+}
+
+function mediaKeys(c) {
+  const ms = navigator.mediaSession;
+  if (!ms) return;
+  const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch (e) { /* not supported */ } };
+  set('hangup', c ? hangup : null);
+  set('togglemicrophone', c ? toggleMute : null);
+  set('togglecamera', c && c.video ? toggleCamera : null);
+  try {
+    if (c && typeof ms.setMicrophoneActive === 'function') ms.setMicrophoneActive(!c.muted);
+    if (c && c.video && typeof ms.setCameraActive === 'function') ms.setCameraActive(!c.camOff);
+  } catch (e) { /* not supported */ }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !call) return;
+  if (call.remote) speakerOn(call.remote);
+  if (call.video && call.phase === 'active') keepAwake(true);
+});
+// Some phones only allow sound after a tap: any tap during the call starts it if it was refused.
+document.addEventListener('pointerdown', () => { if (call && call.remote && speaker.paused) speakerOn(call.remote); }, true);
 
 /* ---------- helpers ---------- */
 
@@ -81,7 +121,13 @@ function finish(reason, tone = 'info') {
   call = null;
   clearTimeout(ringTimer);
   clearInterval(statsTimer);
-  ringer.stop();
+  stopTones();
+  speakerOff();
+  keepAwake(false);
+  mediaKeys(null);
+  // A falling tone when a call that was answered or that I placed ends (not for a ring I let go or answered
+  // elsewhere, and not on a failure: the error message has its own sound).
+  if (tone !== 'error' && !(c.dir === 'in' && c.phase === 'ringing')) play('callEnd');
   if (c.pc) { c.pc.onicecandidate = c.pc.ontrack = c.pc.onconnectionstatechange = null; try { c.pc.close(); } catch (e) { /* closed */ } }
   if (c.local) c.local.getTracks().forEach((t) => t.stop());
   if (reason) toast(reason, tone);
@@ -91,7 +137,7 @@ function finish(reason, tone = 'info') {
 function newCall(init) {
   return Object.assign({
     cid: '', conv: '', peer: '', video: false, dir: 'out', phase: 'ringing', pc: null, local: null, remote: null,
-    muted: false, camOff: false, startedAt: 0, code: null, route: null, rtt: null, reconnecting: false,
+    muted: false, camOff: false, facing: 'user', canFlip: false, startedAt: 0, code: null, route: null, rtt: null, reconnecting: false,
     minimized: false, chatOpen: false, pendingIce: []
   }, init);
 }
@@ -100,11 +146,13 @@ async function buildPeer() {
   const pc = new RTCPeerConnection({ iceServers: await iceServers() });
   call.pc = pc;
   call.remote = new MediaStream();
+  speakerOn(call.remote);
   for (const t of call.local.getTracks()) pc.addTrack(t, call.local);
   pc.ontrack = (e) => {
     for (const t of e.streams[0] ? e.streams[0].getTracks() : [e.track]) {
       if (!call.remote.getTracks().includes(t)) call.remote.addTrack(t);
     }
+    speakerOn(call.remote);
     notify();
   };
   pc.onicecandidate = (e) => {
@@ -117,7 +165,9 @@ async function buildPeer() {
       clearTimeout(ringTimer);
       call.phase = 'active';
       call.reconnecting = false;
-      if (!call.startedAt) call.startedAt = Date.now();
+      if (!call.startedAt) { call.startedAt = Date.now(); play('callStart'); }
+      if (call.video) keepAwake(true);
+      mediaKeys(call);
       startStats();
     } else if (s === 'disconnected') {
       call.reconnecting = true;
@@ -176,7 +226,9 @@ export async function startCall(convId, video) {
   const local = await getMedia(video);
   if (!local) return;
   call = newCall({ cid: randomId(), conv: convId, peer: conv.peer.username, video, dir: 'out', local });
+  if (video) checkFlip();
   socket.send({ t: 'call.invite', conv: convId, cid: call.cid, video });
+  startTone('ringback');
   ringTimer = setTimeout(() => {
     if (call && call.phase === 'ringing') {
       socket.send({ t: 'call.end', conv: call.conv, cid: call.cid });
@@ -189,13 +241,14 @@ export async function startCall(convId, video) {
 export async function acceptIncoming(withVideo) {
   if (!call || call.dir !== 'in' || call.phase !== 'ringing') return;
   const want = call.video && withVideo;
-  ringer.stop();
+  stopTones();
   const local = await getMedia(want);
   if (!local) { declineIncoming(); return; }
   clearTimeout(ringTimer);
   call.local = local;
   call.video = want;
   call.phase = 'connecting';
+  if (want) checkFlip();
   try {
     await buildPeer();
   } catch (e) { finish('The call could not start.', 'error'); return; }
@@ -220,6 +273,8 @@ export function toggleMute() {
   if (!call || !call.local) return;
   call.muted = !call.muted;
   call.local.getAudioTracks().forEach((t) => { t.enabled = !call.muted; });
+  play(call.muted ? 'muteOn' : 'muteOff');
+  mediaKeys(call);
   notify();
 }
 
@@ -227,6 +282,38 @@ export function toggleCamera() {
   if (!call || !call.local || !call.video) return;
   call.camOff = !call.camOff;
   call.local.getVideoTracks().forEach((t) => { t.enabled = !call.camOff; });
+  mediaKeys(call);
+  notify();
+}
+
+/** Phones and tablets with a front and a back camera: is there more than one? */
+async function checkFlip() {
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    if (call && cams.length > 1) { call.canFlip = true; notify(); }
+  } catch (e) { /* cannot tell: no button */ }
+}
+
+/** Front camera <-> back camera, without interrupting the call. */
+export async function flipCamera() {
+  if (!call || !call.video || !call.local) return;
+  const c = call;
+  const facing = c.facing === 'user' ? 'environment' : 'user';
+  let track;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: facing }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    track = s.getVideoTracks()[0];
+  } catch (e) { toast('The other camera could not be used.', 'error'); return; }
+  if (call !== c) { track.stop(); return; }
+  const old = c.local.getVideoTracks()[0];
+  try {
+    const sender = c.pc && c.pc.getSenders().find((x) => x.track && x.track.kind === 'video');
+    if (sender) await sender.replaceTrack(track);
+  } catch (e) { track.stop(); toast('The other camera could not be used.', 'error'); return; }
+  track.enabled = !c.camOff;
+  if (old) { c.local.removeTrack(old); old.stop(); }
+  c.local.addTrack(track);
+  c.facing = facing;
   notify();
 }
 
@@ -270,7 +357,7 @@ async function onSignal(ev) {
 async function onCallEvent(ev) {
   // accept / decline / end are echoed to our other devices: answering on one device stops the ringing on the rest.
   if ((ev.t === 'call.accept' || ev.t === 'call.decline' || ev.t === 'call.end') && ev.from === S.me.username) {
-    if (call && call.cid === ev.cid && call.dir === 'in' && call.phase === 'ringing') { ringer.stop(); finish(null); }
+    if (call && call.cid === ev.cid && call.dir === 'in' && call.phase === 'ringing') finish(null);
     return;
   }
   switch (ev.t) {
@@ -278,14 +365,15 @@ async function onCallEvent(ev) {
       if (call) { socket.send({ t: 'call.decline', conv: ev.conv, cid: ev.cid }); return; }
       if (!S.convs.has(ev.conv)) return;
       call = newCall({ cid: ev.cid, conv: ev.conv, peer: ev.from, video: !!ev.video, dir: 'in', phase: 'ringing' });
-      ringer.start();
-      ringTimer = setTimeout(() => { if (call && call.phase === 'ringing' && call.dir === 'in') { ringer.stop(); finish(null); } }, 45000);
+      startTone('ring');
+      ringTimer = setTimeout(() => { if (call && call.phase === 'ringing' && call.dir === 'in') finish(null); }, 45000);
       notify();
       break;
     }
     case 'call.accept': {
       if (!call || call.cid !== ev.cid || call.dir !== 'out') return;
       clearTimeout(ringTimer);
+      stopTones();
       call.phase = 'connecting';
       notify();
       try {

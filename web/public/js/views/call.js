@@ -1,138 +1,315 @@
-// Call overlay (video/voice, controls, call code, in-call chat), incoming-call dialog, return-to-call banner.
-import { h, icon, clear, avatar, fmtDuration } from '../dom.js';
-import { S, on, rec, loadMessages, markRead } from '../store.js';
-import { getCall, acceptIncoming, declineIncoming, hangup, toggleMute, toggleCamera, setMinimized, setChatOpen } from '../calls.js';
-import { openDialog, help } from '../ui.js';
-import { createMessageList, createComposer } from './thread.js';
+// The call screen and the incoming-call dialog.
+// Full screen: the other person's video fills the screen (or their picture for a voice call); round controls float
+// at the bottom and fade away during a video call until the screen is tapped; my own camera is a small tile that can
+// be dragged to any corner. Made small, the same element becomes a floating window that stays above every screen
+// and can be dragged too: tap it to come back. The voice itself is played by calls.js, not here, so it never stops
+// when this screen changes. The call code (four words) lives behind the lock button: it is there for whoever wants
+// it, not in the way.
+import { h, icon, avatar, fmtDuration } from '../dom.js';
+import { S, on } from '../store.js';
+import { getCall, acceptIncoming, declineIncoming, hangup, toggleMute, toggleCamera, flipCamera, setMinimized } from '../calls.js';
+import { openDialog, iconBtn, hideLabel } from '../ui.js';
+import { openConv } from '../router.js';
 import { peerAvatar } from '../profile.js';
 
-const callAvatar = (c) => { const conv = S.convs.get(c.conv); return conv ? peerAvatar(conv, 'xl') : avatar(c.peer, 'xl'); };
+const callAvatar = (c, size = 'xl') => { const conv = S.convs.get(c.conv); return conv ? peerAvatar(conv, size) : avatar(c.peer, size); };
 
-let overlay = null;      // { el, destroy }
+let ui = null;           // { el, destroy }
 let incoming = null;     // dialog handle
-let timer = null;
 
-function ctl(kind, label, iconName, { pressed, danger, disabled, onClick, title }) {
-  const b = h('button', {
-    type: 'button', class: 'ctl' + (pressed ? ' on' : '') + (danger ? ' danger' : ''), 'aria-label': label,
-    'aria-pressed': pressed === undefined || danger ? undefined : String(!!pressed), disabled, title: title || undefined, onclick: onClick
-  }, icon(iconName, 26));
-  return h('div', { class: 'ctl-wrap' }, b, h('span', { class: 'ctl-label' }, label));
-}
+const IDLE_MS = 4000;
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
 function statusText(c) {
-  if (c.phase === 'ringing') return c.dir === 'out' ? 'Calling ' + c.peer + '...' : 'Incoming call';
+  if (c.phase === 'ringing') return c.dir === 'out' ? 'Calling...' : 'Incoming call';
   if (c.phase === 'connecting') return 'Connecting...';
-  if (c.reconnecting) return 'Connection is weak. Trying to reconnect...';
-  return c.video ? 'Video' : 'Voice only';
+  if (c.reconnecting) return 'Weak connection. Reconnecting...';
+  return c.startedAt ? fmtDuration((Date.now() - c.startedAt) / 1000) : '';
 }
 
-function buildOverlay(c) {
-  const remoteEl = c.video ? h('video', { class: 'remote', autoplay: true, playsinline: true }) : h('audio', { autoplay: true });
-  remoteEl.srcObject = c.remote || null;
-  const localEl = h('video', { class: 'local', autoplay: true, playsinline: true, muted: true, 'aria-label': 'Your camera' });
+/**
+ * Drag an absolutely placed element with a finger or the mouse; on release it glides to the nearest corner.
+ * box(): { w, h } of the area it lives in. insets(): { top, right, bottom, left } kept free in that area.
+ * A press that does not move is a tap (onTap). Returns { place(animate), corner }.
+ */
+function cornerDrag(el, { box, insets, enabled, onTap, corner = 'br' }) {
+  let drag = null;
+  const xy = (cn) => {
+    const b = box(), m = insets(), w = el.offsetWidth, ht = el.offsetHeight;
+    return {
+      x: cn[1] === 'l' ? m.left : Math.max(m.left, b.w - w - m.right),
+      y: cn[0] === 't' ? m.top : Math.max(m.top, b.h - ht - m.bottom)
+    };
+  };
+  function place(animate) {
+    if (drag && drag.moved) return; // never yank it from under the finger
+    if (!enabled()) { el.style.transform = ''; return; }
+    const p = xy(corner);
+    el.classList.toggle('gliding', !!animate);
+    el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
+  }
+  el.addEventListener('pointerdown', (e) => {
+    if (!enabled() || e.button > 0 || e.target.closest('button:not([data-drag])')) return;
+    const p = xy(corner);
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: p.x, y: p.y, moved: false };
+    el.classList.remove('gliding');
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+    if (!drag.moved) { drag.moved = true; el.classList.add('dragging'); hideLabel(); }
+    const b = box(), w = el.offsetWidth, ht = el.offsetHeight;
+    const x = Math.min(Math.max(0, drag.x + dx), b.w - w), y = Math.min(Math.max(0, drag.y + dy), b.h - ht);
+    drag.cx = x; drag.cy = y;
+    el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  });
+  const up = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    el.classList.remove('dragging');
+    if (!d.moved) { if (e.type === 'pointerup' && onTap) onTap(e); return; }
+    const b = box();
+    const midX = d.cx + el.offsetWidth / 2, midY = d.cy + el.offsetHeight / 2;
+    corner = (midY < b.h / 2 ? 't' : 'b') + (midX < b.w / 2 ? 'l' : 'r');
+    place(true);
+  };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  return { place, get corner() { return corner; } };
+}
+
+function ctl(name, label, onClick, cls = '') {
+  return h('button', { type: 'button', class: 'ctl ' + cls, 'aria-label': label, 'data-tip': label, 'data-tip-pos': 'top', onclick: onClick }, icon(name, 26));
+}
+function setCtl(b, { name, label, pressed, hidden }) {
+  if (hidden !== undefined) b.hidden = hidden;
+  if (label && b.getAttribute('aria-label') !== label) { b.setAttribute('aria-label', label); b.dataset.tip = label; }
+  if (pressed !== undefined) { b.setAttribute('aria-pressed', String(!!pressed)); b.classList.toggle('on', !!pressed); }
+  if (name && b.dataset.icon !== name) { b.dataset.icon = name; b.replaceChildren(icon(name, 26)); }
+}
+
+function routeWords(c) {
+  if (!c.route) return 'Connecting...';
+  return (c.route === 'direct' ? 'Direct between your two devices' : 'Passed through your Commu server, still locked')
+    + (c.rtt !== null ? ' · ' + c.rtt + ' ms' : '');
+}
+
+/** The lock button: what protects this call, and the four words for whoever wants to check. */
+function openSecurity() {
+  const c = getCall();
+  if (!c) return;
+  const content = h('div', { class: 'stack' },
+    h('p', { class: 'sec-lead' }, icon('lock', 20), h('span', null, 'Only you and ' + c.peer + ' can hear and see this call.')),
+    h('div', { class: 'sec-row' }, h('span', { class: 'sec-k' }, 'Connection'), h('span', null, routeWords(c))),
+    c.code
+      ? h('div', { class: 'sec-code' },
+        h('span', { class: 'sec-k' }, 'Extra check, if you like'),
+        h('div', { class: 'sec-words mono' }, c.code.join(' · ')),
+        h('p', { class: 'muted' }, 'Read these words to ' + c.peer + '. If they see the same ones, nobody is listening in between.'))
+      : h('p', { class: 'muted' }, 'A short check appears here once you are connected.'));
+  openDialog({ title: 'Call security', content, actions: [{ label: 'Done', kind: 'primary', autofocus: true, onClick: (close) => close() }] });
+}
+
+function buildCallUi(c) {
+  const remoteEl = h('video', { class: 'remote', autoplay: true, playsinline: true, muted: true, 'aria-hidden': 'true' });
+  remoteEl.muted = true; // the voice comes from calls.js
+  const localEl = h('video', { autoplay: true, playsinline: true, muted: true, 'aria-label': 'Your camera' });
   localEl.muted = true;
   localEl.srcObject = c.local || null;
+  remoteEl.srcObject = c.remote || null;
 
-  const timeEl = h('span', { class: 'call-time' });
   const statusEl = h('span', { class: 'call-status' });
-  const chipEl = h('span', { class: 'chip chip-plain', hidden: true });
-  const codeEl = h('div', { class: 'call-code' });
-  const stage = h('section', { class: 'stage', 'aria-label': 'Call' });
-  const nameEl = h('div', { class: 'stage-name' }, c.peer);
-  const placeholder = h('div', { class: 'stage-ph' }, callAvatar(c), nameEl, statusEl);
-  const selfTile = h('div', { class: 'self' }, c.video ? localEl : h('span', { class: 'self-note' }, 'You'));
-  const selfNote = h('span', { class: 'self-badge' });
-  selfTile.append(selfNote);
-  stage.append(c.video ? remoteEl : placeholder, c.video ? placeholder : remoteEl, selfTile);
-  if (c.video) placeholder.classList.add('over');
+  const topStatus = h('span', { class: 'call-sub' });
+  const placeholder = h('div', { class: 'stage-ph' }, h('span', { class: 'ph-ring' }, callAvatar(c)),
+    h('div', { class: 'stage-name' }, c.peer), statusEl);
+  const selfMute = h('span', { class: 'self-mute', hidden: true }, icon('micOff', 16));
+  const selfOff = h('span', { class: 'self-off', hidden: true }, icon('videoOff', 26));
+  const selfTile = h('div', { class: 'self', hidden: !c.video }, localEl, selfOff, selfMute);
+  const miniMute = h('span', { class: 'mini-mute', hidden: true }, icon('micOff', 16));
+  const stage = h('section', { class: 'stage', 'aria-label': 'Call with ' + c.peer }, remoteEl, placeholder, selfTile, miniMute);
 
-  const controls = h('div', { class: 'call-controls' });
-  const chatPane = h('aside', { class: 'call-chat', 'aria-label': 'Chat during the call', hidden: true });
-  let list = null;
+  const minBtn = iconBtn('minimize', 'Make the call small', { tip: 'Small window', className: 'call-ic', onClick: () => setMinimized(true) });
+  const lockBtn = iconBtn('lock', 'Call security', { className: 'call-ic', onClick: openSecurity });
+  const top = h('header', { class: 'call-top' }, minBtn,
+    h('div', { class: 'call-id' }, h('span', { class: 'call-name' }, c.peer), topStatus), lockBtn);
 
-  function openChat(open) {
-    chatPane.hidden = !open;
-    clear(chatPane);
-    if (list) { list.destroy(); list = null; }
-    if (open) {
-      list = createMessageList(c.conv, { compact: true });
-      chatPane.append(
-        h('div', { class: 'call-chat-head' }, h('h2', null, 'Chat with ' + c.peer),
-          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Hide chat', onclick: () => setChatOpen(false) }, icon('close', 20))),
-        list.el, createComposer(c.conv, { compact: true }));
-      S.viewing = c.conv;
-      // The thread may never have been opened in this session, so load its messages here.
-      if (!rec(c.conv).loaded) loadMessages(c.conv).then(() => markRead(c.conv)).catch(() => {});
-      else markRead(c.conv);
-    } else if (S.viewing === c.conv) S.viewing = null;
+  const micB = ctl('mic', 'Mute', toggleMute);
+  const camB = ctl('video', 'Turn camera off', toggleCamera);
+  const flipB = ctl('flip', 'Switch camera', () => flipCamera());
+  const chatB = ctl('chat', 'Chat', () => { setMinimized(true); openConv(c.conv); });
+  const endB = ctl('endcall', 'End call', hangup, 'danger');
+  const controls = h('div', { class: 'call-controls' }, micB, camB, flipB, chatB, endB);
+
+  const el = h('div', { class: 'call' + (c.video ? ' is-video' : ' is-voice') }, stage, top, controls);
+
+  /* ---------- dragging: my camera inside the call, the whole call when it is small ---------- */
+
+  const selfDrag = cornerDrag(selfTile, {
+    box: () => ({ w: stage.clientWidth, h: stage.clientHeight }),
+    insets: () => {
+      // Below the top bar and above the controls while they show; near the edges (safe areas kept) when they fade.
+      const m = rem() * (innerWidth < 720 ? .75 : 1.25);
+      const topPad = parseFloat(getComputedStyle(top).paddingTop) || m;
+      const botPad = parseFloat(getComputedStyle(controls).paddingBottom) || m;
+      if (el.classList.contains('idle')) return { left: m, right: m, top: topPad, bottom: botPad };
+      return { left: m, right: m, top: top.offsetHeight - rem() * .75, bottom: controls.offsetHeight - rem() };
+    },
+    enabled: () => !el.classList.contains('mini') && !stage.classList.contains('solo')
+  });
+  const miniDrag = cornerDrag(el, {
+    box: () => ({ w: document.documentElement.clientWidth, h: innerHeight }),
+    // Clear of the header at the top and of the message box at the bottom.
+    insets: () => { const m = rem() * .75; return { left: m, right: m, top: rem() * 4.75, bottom: rem() * 5.5 }; },
+    enabled: () => el.classList.contains('mini'),
+    onTap: () => { shownAt = Date.now(); setMinimized(false); },
+    corner: 'tr'
+  });
+
+  el.addEventListener('keydown', (e) => {
+    if (el.classList.contains('mini') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setMinimized(false); }
+  });
+
+  /* ---------- controls fade away during a video call; a tap brings them back ---------- */
+
+  let idleTimer = 0;
+  let shownAt = 0; // the tap that opens the call must not also hide its controls
+  const canIdle = () => stage.classList.contains('has-video') && !el.classList.contains('mini');
+  function setIdle(v) {
+    if (el.classList.contains('idle') === v) return;
+    el.classList.toggle('idle', v);
+    if (v) hideLabel();
+    selfDrag.place(true);
   }
+  function wake() {
+    clearTimeout(idleTimer);
+    setIdle(false);
+    if (canIdle()) idleTimer = setTimeout(() => { if (!el.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) setIdle(true); }, IDLE_MS);
+  }
+  stage.addEventListener('click', (e) => {
+    if (el.classList.contains('mini') || selfTile.contains(e.target) || Date.now() - shownAt < 500) return;
+    if (el.classList.contains('idle')) wake();
+    else if (canIdle()) { clearTimeout(idleTimer); setIdle(true); }
+  });
+  el.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && !el.classList.contains('mini')) wake(); });
+  el.addEventListener('focusin', () => { if (!el.classList.contains('mini')) wake(); });
 
+  /* ---------- fitting the videos ---------- */
+
+  // Fill the screen when the shapes match (phone to phone); show the whole picture when they do not (a phone held
+  // upright on a wide computer screen), so nobody's head is cut off.
+  function fit() {
+    const vw = remoteEl.videoWidth, vh = remoteEl.videoHeight;
+    if (!vw || !vh) return;
+    el.style.setProperty('--ar', String(vw / vh));
+    el.classList.toggle('wide', vw > vh);
+    const sw = stage.clientWidth, sh = stage.clientHeight;
+    const contain = !el.classList.contains('mini') && sw && sh && (vw > vh) !== (sw > sh);
+    remoteEl.classList.toggle('contain', !!contain);
+  }
+  remoteEl.addEventListener('resize', fit);
+  remoteEl.addEventListener('loadedmetadata', fit);
+  localEl.addEventListener('resize', () => {
+    if (localEl.videoWidth && localEl.videoHeight) { el.style.setProperty('--self-ar', String(localEl.videoWidth / localEl.videoHeight)); selfDrag.place(false); }
+  });
+  const replace = () => { fit(); selfDrag.place(false); miniDrag.place(false); };
+  const ro = new ResizeObserver(replace);
+  ro.observe(el);
+  addEventListener('resize', replace);
+
+  /* ---------- state ---------- */
+
+  let facing = c.facing;
+  let wasMini = null;
   function update() {
     const cur = getCall();
     if (!cur) return;
-    // top line
-    statusEl.textContent = statusText(cur);
-    timeEl.textContent = cur.startedAt ? fmtDuration((Date.now() - cur.startedAt) / 1000) : '';
-    selfNote.textContent = cur.video ? (cur.camOff ? 'Camera off' : '') + (cur.muted ? (cur.camOff ? ', muted' : 'Muted') : '') : (cur.muted ? 'Muted' : '');
-    selfNote.hidden = !selfNote.textContent;
-    // route and delay
-    if (cur.route) {
-      chipEl.hidden = false;
-      chipEl.textContent = (cur.route === 'direct' ? 'Direct connection' : 'Relayed by your server, still locked') + (cur.rtt !== null ? ' · ' + cur.rtt + ' ms' : '');
-    } else chipEl.hidden = true;
-    // video / placeholder
-    const hasVideo = cur.video && cur.remote && cur.remote.getVideoTracks().length > 0 && cur.phase === 'active';
+    const mini = !!cur.minimized;
+    const status = statusText(cur);
+    statusEl.textContent = status;
+    topStatus.textContent = status;
+    el.classList.toggle('weak', !!cur.reconnecting);
+
+    const hasVideo = cur.video && cur.phase === 'active' && cur.remote && cur.remote.getVideoTracks().length > 0;
     stage.classList.toggle('has-video', !!hasVideo);
+    // Before the other person's camera arrives, my own camera fills the screen behind their name.
+    stage.classList.toggle('solo', cur.video && !hasVideo);
     if (remoteEl.srcObject !== cur.remote) remoteEl.srcObject = cur.remote;
-    // call code
-    clear(codeEl);
-    if (cur.code) {
-      codeEl.append(h('span', { class: 'call-code-label' }, 'Call code'),
-        h('span', { class: 'mono call-code-words' }, cur.code.join(' · ')),
-        help('Say these four words out loud to ' + cur.peer + '. If they hear the same four words, nobody is listening in between. Takes five seconds.', 'About the call code'));
-    } else codeEl.append(h('span', { class: 'muted' }, cur.phase === 'active' ? 'Checking security...' : 'The call code appears once you are connected.'));
-    // controls
-    clear(controls);
-    controls.append(
-      ctl('mic', cur.muted ? 'Unmute' : 'Mute', cur.muted ? 'micOff' : 'mic', { pressed: cur.muted, onClick: toggleMute }),
-      ctl('cam', cur.camOff ? 'Start video' : 'Stop video', cur.camOff ? 'videoOff' : 'video', {
-        pressed: cur.camOff, disabled: !cur.video, onClick: toggleCamera, title: cur.video ? undefined : 'This is a voice call'
-      }),
-      ctl('chat', cur.chatOpen ? 'Hide chat' : 'Chat', 'chat', { pressed: cur.chatOpen, onClick: () => setChatOpen(!cur.chatOpen) }),
-      ctl('end', 'End call', 'endcall', { danger: true, onClick: hangup }));
-    const wantChat = !!cur.chatOpen;
-    if (wantChat === chatPane.hidden) openChat(wantChat);
-    el.classList.toggle('chat-open', wantChat);
+    if (cur.facing !== facing || localEl.srcObject !== cur.local) {
+      facing = cur.facing;
+      localEl.srcObject = null;
+      localEl.srcObject = cur.local;
+    }
+    localEl.classList.toggle('mirror', cur.facing === 'user');
+    selfMute.hidden = !cur.muted;
+    selfOff.hidden = !cur.camOff;
+    selfTile.classList.toggle('off', !!cur.camOff);
+    miniMute.hidden = !cur.muted;
+
+    setCtl(micB, { name: cur.muted ? 'micOff' : 'mic', label: cur.muted ? 'Unmute' : 'Mute', pressed: cur.muted });
+    setCtl(camB, { name: cur.camOff ? 'videoOff' : 'video', label: cur.camOff ? 'Turn camera on' : 'Turn camera off', pressed: cur.camOff, hidden: !cur.video });
+    setCtl(flipB, { hidden: !cur.video || !cur.canFlip || cur.camOff });
+
+    if (mini !== wasMini) {
+      wasMini = mini;
+      el.classList.toggle('mini', mini);
+      el.classList.remove('idle');
+      clearTimeout(idleTimer);
+      if (mini) {
+        el.setAttribute('role', 'button');
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('aria-label', 'Back to the call with ' + cur.peer);
+        el.dataset.tip = 'Back to the call';
+        hideLabel();
+      } else {
+        el.setAttribute('role', 'dialog');
+        el.removeAttribute('tabindex');
+        el.setAttribute('aria-label', 'Call with ' + cur.peer);
+        delete el.dataset.tip;
+        el.style.transform = '';
+      }
+      document.body.classList.toggle('in-call', !mini);
+      requestAnimationFrame(() => { fit(); miniDrag.place(false); selfDrag.place(false); });
+      if (!mini) wake();
+    }
+    if (hasVideo && !el.classList.contains('idle') && !idleTimer) wake();
+    if (!hasVideo) { clearTimeout(idleTimer); idleTimer = 0; el.classList.remove('idle'); }
+    requestAnimationFrame(() => selfDrag.place(false));
   }
 
-  const head = h('header', { class: 'call-top' },
-    h('span', { class: 'chip chip-ok' }, icon('lock', 16), h('span', null, 'Call and chat are end-to-end encrypted')),
-    h('h1', { class: 'call-title' }, c.peer, timeEl),
-    chipEl,
-    h('button', { type: 'button', class: 'btn btn-ghost small', onclick: () => setMinimized(true) }, icon('minimize', 16), 'Back to chats'));
+  // The browser's own floating video window, where it offers one (computers, some phones), when the page is left.
+  try {
+    if (navigator.mediaSession && c.video) navigator.mediaSession.setActionHandler('enterpictureinpicture', () => remoteEl.requestPictureInPicture().catch(() => {}));
+  } catch (e) { /* not supported */ }
 
-  const el = h('div', { class: 'call', role: 'dialog', 'aria-label': 'Call with ' + c.peer },
-    head, h('div', { class: 'call-body' }, h('div', { class: 'call-main' }, stage, codeEl), chatPane), controls);
   update();
   const off = on('call:state', update);
-  const tick = setInterval(() => { const cur = getCall(); if (cur && cur.startedAt) timeEl.textContent = fmtDuration((Date.now() - cur.startedAt) / 1000); }, 1000);
+  const tick = setInterval(() => {
+    const cur = getCall();
+    if (cur && cur.startedAt && !cur.reconnecting && cur.phase === 'active') { const t = statusText(cur); statusEl.textContent = t; topStatus.textContent = t; }
+  }, 1000);
   return {
     el,
     destroy() {
       off();
       clearInterval(tick);
-      if (list) list.destroy();
-      if (S.viewing === c.conv) S.viewing = null;
+      clearTimeout(idleTimer);
+      ro.disconnect();
+      removeEventListener('resize', replace);
+      try { if (navigator.mediaSession) navigator.mediaSession.setActionHandler('enterpictureinpicture', null); } catch (e) { /* not supported */ }
+      if (document.pictureInPictureElement === remoteEl) document.exitPictureInPicture().catch(() => {});
       remoteEl.srcObject = null;
       localEl.srcObject = null;
+      document.body.classList.remove('in-call');
     }
   };
 }
 
 function showIncoming(c) {
   const video = c.video;
-  const content = h('div', { class: 'stack-lg center' }, callAvatar(c),
+  const content = h('div', { class: 'stack-lg center' }, h('span', { class: 'ph-ring' }, callAvatar(c)),
     h('p', { class: 'lead' }, c.peer + (video ? ' is calling you with video.' : ' is calling you.')));
   incoming = openDialog({
     title: 'Incoming call', content, dismissable: false,
@@ -155,33 +332,11 @@ export function mountCallUi() {
     const ringingIn = c && c.dir === 'in' && c.phase === 'ringing';
     if (ringingIn && !incoming) showIncoming(c);
     if ((!ringingIn || !c) && incoming) { const d = incoming; incoming = null; d.close(); }
-    const wantOverlay = c && !ringingIn && !c.minimized;
-    if (wantOverlay && !overlay) { overlay = buildOverlay(c); host.append(overlay.el); }
-    if (!wantOverlay && overlay) { overlay.destroy(); overlay.el.remove(); overlay = null; }
-    document.body.classList.toggle('in-call', !!wantOverlay);
+    const want = c && !ringingIn;
+    if (want && !ui) { ui = buildCallUi(c); host.append(ui.el); }
+    if (!want && ui) { ui.destroy(); ui.el.remove(); ui = null; }
   }
   const off = on('call:state', sync);
   sync(getCall());
-  return () => { off(); if (overlay) { overlay.destroy(); overlay.el.remove(); overlay = null; } if (incoming) incoming.close(); host.remove(); };
-}
-
-/** The "return to call" bar shown in the chat screen while a call is minimized. */
-export function createCallBanner() {
-  const el = h('div', { class: 'call-banner-host' });
-  function render() {
-    const c = getCall();
-    clear(el);
-    if (!c || c.phase === 'ringing' && c.dir === 'in' || !c.minimized) return;
-    const label = h('span', { class: 'cb-text' });
-    const b = h('button', { type: 'button', class: 'call-banner', onclick: () => setMinimized(false) },
-      h('span', { class: 'dot' }), label, h('span', { class: 'cb-return' }, 'Return to call'));
-    const set = () => { const cur = getCall(); if (cur) label.textContent = 'In a call with ' + cur.peer + (cur.startedAt ? ' · ' + fmtDuration((Date.now() - cur.startedAt) / 1000) : ' · connecting'); };
-    set();
-    el.append(b);
-    clearInterval(timer);
-    timer = setInterval(set, 1000);
-  }
-  const off = on('call:state', render);
-  render();
-  return { el, destroy() { off(); clearInterval(timer); } };
+  return () => { off(); if (ui) { ui.destroy(); ui.el.remove(); ui = null; } if (incoming) incoming.close(); host.remove(); };
 }

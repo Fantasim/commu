@@ -8,7 +8,6 @@ import { openConv, openSettings } from '../router.js';
 import { getTextSize, setTextSize, SIZES } from '../prefs.js';
 import { createThread } from './thread.js';
 import { createSettings } from './settings.js';
-import { createCallBanner } from './call.js';
 import { openNewConversation } from './newconv.js';
 import { createStartCard, startKind } from './start.js';
 import { pushBanner } from './notifyui.js';
@@ -28,7 +27,6 @@ export function mountShell(root, { onLock, onSignOut }) {
   searchInput.addEventListener('input', () => renderList());
   searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape' && searchInput.value) { e.preventDefault(); searchInput.value = ''; renderList(); } });
   const pane = h('main', { class: 'pane' });
-  const banner = createCallBanner();
 
   /* ---------- requests, always at the top ---------- */
 
@@ -143,7 +141,7 @@ export function mountShell(root, { onLock, onSignOut }) {
     footer);
 
   const app = h('div', { class: 'app', 'data-view': 'list' }, sidebar, pane);
-  clear(root).append(h('div', { class: 'shell' }, banner.el, app));
+  clear(root).append(h('div', { class: 'shell' }, app));
 
   /* ---------- the right-hand pane ---------- */
 
@@ -198,7 +196,6 @@ export function mountShell(root, { onLock, onSignOut }) {
       offs.forEach((f) => f());
       window.removeEventListener('commu:textsize', renderMenu);
       if (current) current.destroy();
-      banner.destroy();
     }
   };
 }

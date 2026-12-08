@@ -6,6 +6,7 @@ import { canRecord, startRecording, fmt as fmtDur } from '../voice.js';
 import { copyText } from '../dom.js';
 import { createFunPanel } from './funpicker.js';
 import { getGifs } from '../prefs.js';
+import { play } from '../sounds.js';
 import { help, menu, confirmDialog, toast, openDialog, iconBtn } from '../ui.js';
 import { get, plainError } from '../api.js';
 import { messageContent, progressLine, firstUrl, codeBlock } from './content.js';
@@ -366,6 +367,7 @@ export function createComposer(convId, { compact = false } = {}) {
     recBars.forEach((b) => { b.style.transform = 'scaleY(.15)'; });
     recTime.textContent = '0:00';
     form.classList.add('recording');
+    play('recStart'); // before the microphone opens, so the beep is not in the recording
     try {
       recording = await startRecording((lvl, secs) => {
         recTime.textContent = fmtDur(secs);
@@ -389,7 +391,7 @@ export function createComposer(convId, { compact = false } = {}) {
     if (!r) return;
     recording = null;
     form.classList.remove('recording');
-    if (!send) { r.cancel(); return; }
+    if (!send) { r.cancel(); play('recCancel'); return; }
     const out = await r.stop();
     if (!out || !out.blob.size) { toast('Nothing was recorded.', 'error'); return; }
     sendDraft(convId, { kind: 'voice', ...out });

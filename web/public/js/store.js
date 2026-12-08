@@ -405,7 +405,7 @@ export async function sendDraft(convId, draft, retryOf) {
     const m = { id: res.id, sender: S.me.username, kind: 'msg', iv: env.iv, ct: env.ct, at: res.at, ...readPayload(obj) };
     insert(r, m);
     setLast(conv, m);
-    play('sent');
+    play(draft.kind === 'sticker' || draft.kind === 'gif' ? 'sticker' : 'sent');
   } catch (e) {
     tmp.pending = false;
     tmp.failed = true;
@@ -617,7 +617,8 @@ async function onMsg(ev) {
   const fresh = r.loaded ? insert(r, m) : !r.list.some((x) => x.id === m.id);
   setLast(conv, m);
   if (!mine) { ackDelivered(conv, m.id); setTyping(conv.id, false); }
-  if (!mine && fresh) play('received');
+  // A message in the chat on screen gets a small pop; one anywhere else, the full chime.
+  if (!mine && fresh) play(isViewing(conv.id) ? 'here' : 'received');
   if (!mine && fresh) {
     if (isViewing(conv.id)) { emit('conv:' + conv.id, { type: 'messages', incoming: true }); markRead(conv.id); return; }
     conv.unread = (conv.unread || 0) + 1;

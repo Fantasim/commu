@@ -12,7 +12,7 @@ let bar = null;
 export function setLoadedVersion(v) { if (!loaded) loaded = v || ''; }
 
 function busyNow() {
-  if (document.body.classList.contains('in-call')) return true;
+  if (document.querySelector('.call-host .call')) return true; // a call, full screen or small
   if (document.querySelector('dialog[open]')) return true;
   return [...document.querySelectorAll('textarea, input[type="text"], input[type="password"]')].some((el) => el.value.trim());
 }

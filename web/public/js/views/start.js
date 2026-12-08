@@ -23,5 +23,5 @@ export function createStartCard(kind = startKind()) {
     h('span', { class: 'brand-mark big' }, icon('lock', 36)),
     h('h1', null, 'Welcome to Commu'),
     h('p', { class: 'lead-text' }, 'A private chat for friends. Invite someone to start chatting.'),
-    h('section', { class: 'start-action' }, addSomeonePanel({ autoCreate: false }).el));
+    h('section', { class: 'start-action' }, addSomeonePanel().el));
 }

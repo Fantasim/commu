@@ -72,6 +72,42 @@ function openChangePassword() {
   oldF.input.focus();
 }
 
+/** What each sound means, with a button to hear it: people learn what they hear. */
+const SOUND_LIST = [
+  ['Chats', [
+    ['received', 'A new message'],
+    ['here', 'A new message in the chat you have open'],
+    ['sent', 'Your message is sent'],
+    ['delivered', 'It reached their phone or computer'],
+    ['read', 'They read it'],
+    ['sticker', 'You sent a sticker or a GIF'],
+    ['request', 'Someone wants to chat with you'],
+    ['connected', 'A new chat starts'],
+    ['recStart', 'A voice message starts recording'],
+    ['recCancel', 'A recording is deleted'],
+    ['error', 'Something did not work']
+  ]],
+  ['Calls', [
+    ['ring', 'Someone is calling you'],
+    ['ringback', 'You are calling: waiting for an answer'],
+    ['callStart', 'The call is connected'],
+    ['muteOn', 'Your microphone is off'],
+    ['muteOff', 'Your microphone is on again'],
+    ['callEnd', 'The call has ended']
+  ]]
+];
+
+function openSoundList() {
+  const groups = SOUND_LIST.map(([title, list]) => settingGroup(title, list.map(([name, label]) => {
+    const b = iconBtn('play', 'Play: ' + label, { tip: 'Play', size: 18, className: 'small play-sound' });
+    b.addEventListener('click', () => play(name, { force: true }));
+    const always = name === 'ring' || name === 'ringback';
+    return settingRow({ iconName: always || name.startsWith('call') || name.startsWith('mute') ? 'phone' : 'sound',
+      tint: name === 'error' ? 'red' : 'amber', label, sub: always ? 'Plays even with the sounds off' : '', end: [b] });
+  })));
+  openDialog({ title: 'Commu\'s sounds', className: 'dlg-add', content: h('div', { class: 'set-page' }, ...groups) });
+}
+
 /** "Your devices": every signed-in device, sign out the others, add a phone or tablet. onChange(count) after each load. */
 function openDevices(onChange) {
   const list = h('ul', { class: 'grp dev-list' });
@@ -159,10 +195,7 @@ export function createSettings({ onLock, onSignOut }) {
 
   /* sounds and GIFs: switches */
   const soundSwitch = toggleSwitch({ checked: getSounds(), label: 'Sounds', onChange: (v) => { setSounds(v); if (v) play('received'); } });
-  const trySounds = iconBtn('play', 'Play the sounds', { size: 18, className: 'small' });
-  trySounds.addEventListener('click', () => {
-    ['sent', 'delivered', 'read', 'received', 'connected'].forEach((n, i) => setTimeout(() => play(n, { force: true }), i * 900));
-  });
+  const trySounds = iconBtn('play', 'Hear each sound', { size: 18, className: 'small', onClick: openSoundList });
   const funSwitch = toggleSwitch({ checked: getGifs(), label: 'GIFs and stickers', onChange: (v) => setGifs(v) });
   const funHelp = 'Stickers come with Commu: nothing is fetched from outside. ' + (S.gifsServer
     ? 'GIFs come from GIPHY, through the Commu server: GIPHY sees the words you search, never who you are. The GIF you pick is locked and sent like a photo, so your friend\'s phone never contacts GIPHY.'
@@ -214,7 +247,7 @@ export function createSettings({ onLock, onSignOut }) {
         ]),
         settingGroup('Chats', [
           notificationRow(),
-          settingRow({ iconName: 'sound', tint: 'amber', label: 'Sounds', sub: 'When messages go, arrive and are read', end: [trySounds, soundSwitch] }),
+          settingRow({ iconName: 'sound', tint: 'amber', label: 'Sounds', sub: 'For messages and calls. A call always rings.', end: [trySounds, soundSwitch] }),
           settingRow({ iconName: 'smile', tint: 'purple', label: 'GIFs and stickers', sub: 'Adds a button next to the message box', end: [funSwitch], helpText: funHelp, helpLabel: 'About GIFs and stickers' })
         ]),
         settingGroup('People and devices', [

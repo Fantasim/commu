@@ -98,23 +98,18 @@ export function inviteRow(inv, { onCancel } = {}) {
 
 /**
  * All open invites as rows, newest first, and a "New link" button under them (off at the limit).
- * options.createLabel: the big button when there is no link yet; autoCreate: make the first link at once.
+ * options.createLabel: the big button when there is no link yet. A link is only ever made when the person asks.
  */
-export function createInvitePanel({ createLabel = 'Make an invitation link', showCancel = true, autoCreate = false } = {}) {
+export function createInvitePanel({ createLabel = 'Make an invitation link', showCancel = true } = {}) {
   const el = h('div', { class: 'invite-panel' });
   const err = errorBox();
   let invites = [];
   let loaded = false;
   let focusNewest = false;
-  let triedAuto = false;
 
   async function load() {
     try { invites = await get('/api/invites'); } catch (e) { invites = []; err.set(plainError(e)); }
     loaded = true;
-    if (autoCreate && !invites.length && !triedAuto) { // nothing to copy yet: make the link right away
-      triedAuto = true;
-      try { await post('/api/invites'); focusNewest = true; invites = await get('/api/invites'); } catch (e) { err.set(plainError(e)); }
-    }
     render();
   }
 
