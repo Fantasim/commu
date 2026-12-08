@@ -506,3 +506,32 @@ func TestStaticIsGzippedWithETagsAndPreloads(t *testing.T) {
 		t.Fatalf("js type: %s", ct)
 	}
 }
+
+func TestStillStickers(t *testing.T) {
+	root := fstest.MapFS{
+		"index.html":          {Data: []byte("<html><head></head></html>")},
+		"stickers/wave.svg":   {Data: []byte(`<svg><style>.w{animation:wave 2s infinite}</style><path class="w"/></svg>`)},
+		"stickers/index.json": {Data: []byte(`{"packs":[]}`)},
+	}
+	files, err := loadStatic(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	still, ok := files["stickers/still/wave.svg"]
+	if !ok {
+		t.Fatal("no still copy")
+	}
+	want := `<svg><style>.w{animation:wave 2s infinite}</style><path class="w"/><style>*{animation:none!important}</style></svg>`
+	if string(still.body) != want {
+		t.Fatalf("still body: %s", still.body)
+	}
+	if !strings.Contains(still.cache, "max-age") || still.ctype != "image/svg+xml" || still.etag == files["stickers/wave.svg"].etag {
+		t.Fatalf("still headers: %+v", still)
+	}
+	if _, ok := files["stickers/still/index.json"]; ok {
+		t.Fatal("only pictures get a still copy")
+	}
+	if string(files["stickers/wave.svg"].body) == want {
+		t.Fatal("the moving sticker is left as it is")
+	}
+}

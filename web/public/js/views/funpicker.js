@@ -4,7 +4,7 @@
 import { h, icon, clear } from '../dom.js';
 import { S, sendDraft } from '../store.js';
 import { plainError } from '../api.js';
-import { loadPacks, stickerUrl, recentStickers, rememberSticker, listGifs, gifPreviewUrl } from '../fun.js';
+import { loadPacks, stickerUrl, stickerStillUrl, recentStickers, rememberSticker, listGifs, gifPreviewUrl } from '../fun.js';
 
 export function createFunPanel(convId, { onSent = () => {} } = {}) {
   const gifsOn = !!S.gifsServer;
@@ -25,18 +25,27 @@ export function createFunPanel(convId, { onSent = () => {} } = {}) {
   const stickScroll = h('div', { class: 'stick-scroll' });
   stickPane.append(packBar, stickScroll);
   let all = [];
+  // The picker shows every sticker standing still: a hundred moving pictures made phones stutter while scrolling.
+  // With a mouse, the one under the pointer comes alive.
+  const hover = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
   function stickerBtn(st) {
-    const b = h('button', { type: 'button', class: 'sticker-pick', 'aria-label': 'Send sticker: ' + st.label, title: st.label },
-      h('img', { src: stickerUrl(st.id), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false', width: '96', height: '96' }));
+    const img = h('img', { src: stickerStillUrl(st.id), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false', width: '96', height: '96' });
+    img.addEventListener('error', () => { if (img.getAttribute('src') !== stickerUrl(st.id)) img.src = stickerUrl(st.id); }, { once: true });
+    const b = h('button', { type: 'button', class: 'sticker-pick', 'aria-label': 'Send sticker: ' + st.label, title: st.label }, img);
+    if (hover) {
+      b.addEventListener('mouseenter', () => { img.src = stickerUrl(st.id); });
+      b.addEventListener('mouseleave', () => { img.src = stickerStillUrl(st.id); });
+    }
     b.addEventListener('click', () => {
       b.classList.remove('sent'); void b.offsetWidth; b.classList.add('sent');
       rememberSticker(st.id);
       sendDraft(convId, { kind: 'sticker', id: st.id });
       onSent();
-      renderRecent();
+      recentStale = true; // "Recently used" is redrawn when the panel next opens, so nothing jumps under the finger
     });
     return b;
   }
+  let recentStale = false;
   const recentBox = h('section', { class: 'fun-section', 'data-pack': 'recent', hidden: true });
   const recentBtn = h('button', { type: 'button', class: 'pack-btn pack-recent', 'aria-label': 'Recently used', title: 'Recently used', hidden: true }, icon('clock', 22));
   function renderRecent() {
@@ -80,7 +89,7 @@ export function createFunPanel(convId, { onSent = () => {} } = {}) {
       const sec = h('section', { class: 'fun-section', 'data-pack': p.id, 'aria-label': p.name },
         h('h3', { class: 'fun-h' }, p.name), h('div', { class: 'sticker-grid' }, p.stickers.map(stickerBtn)));
       const b = h('button', { type: 'button', class: 'pack-btn', 'aria-label': p.name, title: p.name },
-        h('img', { src: stickerUrl(p.icon), alt: '', draggable: 'false', width: '40', height: '40' }));
+        h('img', { src: stickerStillUrl(p.icon), alt: '', decoding: 'async', draggable: 'false', width: '40', height: '40' }));
       b.addEventListener('click', () => jumpTo(sec));
       packBtns.set(sec, b);
       packBar.append(b);
@@ -224,6 +233,10 @@ export function createFunPanel(convId, { onSent = () => {} } = {}) {
     el,
     closeBtn,
     get open() { return !el.hidden; },
-    setOpen(on) { el.hidden = !on; if (on) show(tab); }
+    setOpen(on) {
+      if (on && recentStale && all.length) { recentStale = false; renderRecent(); markCurrent(); }
+      el.hidden = !on;
+      if (on) show(tab);
+    }
   };
 }

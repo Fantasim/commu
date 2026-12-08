@@ -57,6 +57,7 @@ func loadStatic(root fs.FS) (map[string]*staticFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load frontend: %w", err)
 	}
+	addStillStickers(files)
 	if idx, ok := files["index.html"]; ok && len(modules) > 0 {
 		sort.Strings(modules)
 		var links strings.Builder
@@ -98,6 +99,29 @@ func loadStatic(root fs.FS) (map[string]*staticFile, error) {
 		}
 	}
 	return files, nil
+}
+
+// stillStyle stops every animation inside a sticker. It wins over the sticker's own rules (they are not !important).
+const stillStyle = "<style>*{animation:none!important}</style></svg>"
+
+// addStillStickers adds stickers/still/<id>.svg next to every stickers/<id>.svg: the same picture, standing still.
+// The picker shows a hundred stickers at once; a phone redrawing a hundred moving pictures on every frame is what
+// made it stutter. Still copies cost nothing to show, and the moving one plays where it matters (in the chat).
+func addStillStickers(files map[string]*staticFile) {
+	for name, f := range files {
+		dir, base := path.Split(name)
+		if dir != "stickers/" || path.Ext(base) != ".svg" {
+			continue
+		}
+		i := bytes.LastIndex(f.body, []byte("</svg>"))
+		if i < 0 {
+			continue
+		}
+		body := make([]byte, 0, len(f.body)+len(stillStyle))
+		body = append(append(body, f.body[:i]...), stillStyle...)
+		body = append(body, f.body[i+len("</svg>"):]...)
+		files["stickers/still/"+base] = &staticFile{body: body}
+	}
 }
 
 // acceptsGzip reports whether the client takes gzip (and has not refused it with q=0).

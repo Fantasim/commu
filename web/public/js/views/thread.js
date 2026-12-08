@@ -394,7 +394,20 @@ export function createComposer(convId, { compact = false } = {}) {
     if (!out || !out.blob.size) { toast('Nothing was recorded.', 'error'); return; }
     sendDraft(convId, { kind: 'voice', ...out });
   }
-  micBtn.addEventListener('click', startRec);
+  // On a phone, Send and the microphone sit in the same place: the moment a message goes, the box is empty and the
+  // microphone takes Send's place, and the phone then delivers its late "click" to it. So a tap starts a recording
+  // only when the finger also went down on the microphone itself, and never right after a send.
+  let micArmed = false;
+  let sentAt = 0;
+  micBtn.addEventListener('pointerdown', () => { micArmed = Date.now() - sentAt > 400; });
+  micBtn.addEventListener('pointercancel', () => { micArmed = false; });
+  micBtn.addEventListener('click', (e) => {
+    const byPointer = e.detail !== 0; // 0 = Enter or Space on the keyboard
+    const ok = !byPointer || micArmed;
+    micArmed = false;
+    if (!ok || Date.now() - sentAt < 600) { e.preventDefault(); return; }
+    startRec();
+  });
   recCancel.addEventListener('click', () => finishRec(false));
   recSend.addEventListener('click', () => finishRec(true));
   form.cleanup = () => {
@@ -585,6 +598,7 @@ export function createComposer(convId, { compact = false } = {}) {
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    sentAt = Date.now();
     const typingNow = document.activeElement === area || document.activeElement === sendBtn;
     const text = area.value.trim();
     if (editing) {

@@ -182,7 +182,8 @@ and searches the text (messages, captions, code, link titles) itself.
 
 Off until the person turns them on in Settings (a per-device preference). **Stickers** ship with the app
 (`/stickers/<id>.svg`, grouped in collections by `/stickers/index.json`: `{packs:[{id,name,icon,stickers:[{id,label}]}]}`; sticker ids are unique across collections): a message names one, nothing is uploaded or fetched from
-outside. **GIFs** come from GIPHY, through the server, and only when `COMMU_GIPHY_KEY` is set (`/api/state` says
+outside. The server also serves `/stickers/still/<id>.svg`, the same picture with its animation stopped (made
+at startup): the picker shows those, and a sticker in the chat moves only while it is on screen. **GIFs** come from GIPHY, through the server, and only when `COMMU_GIPHY_KEY` is set (`/api/state` says
 `gifs:true`):
 
 | Route | | |

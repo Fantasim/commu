@@ -37,6 +37,8 @@ export function loadPacks() {
 export const loadStickers = () => loadPacks().then((list) => list.flatMap((p) => p.stickers));
 
 export const stickerUrl = (id) => '/stickers/' + id + '.svg';
+/** The same sticker standing still (made by the server): the picker shows these, so a phone scrolls it smoothly. */
+export const stickerStillUrl = (id) => '/stickers/still/' + id + '.svg';
 
 const RECENT_KEY = 'commu.stickers.recent';
 export function recentStickers() {
@@ -47,11 +49,51 @@ export function rememberSticker(id) {
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) { /* storage blocked */ }
 }
 
+/*
+ * A sticker in the chat moves only while it is on screen; off screen it is the still copy, so a long chat full of
+ * stickers does not keep the phone busy. The moving copy is decoded before it is swapped in, so nothing flickers.
+ */
+const stillOnly = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+const watched = new Set();
+const liveObs = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.target.isConnected) { liveObs.unobserve(e.target); watched.delete(e.target); continue; }
+    setLive(e.target, e.isIntersecting);
+  }
+}, { rootMargin: '60px 0px' }) : null;
+
+function setLive(img, on) {
+  const want = on && !stillOnly() ? img.dataset.anim : img.dataset.still;
+  img.dataset.want = want;
+  if (img.getAttribute('src') === want) return;
+  const pre = new Image();
+  pre.src = want;
+  const swap = () => { if (img.dataset.want === want) img.src = want; };
+  if (pre.decode) pre.decode().then(swap, swap); else swap();
+}
+
+function watchSticker(img) {
+  if (!liveObs) { img.src = img.dataset.anim; return; }
+  // the chat redraws its bubbles: forget pictures that are gone
+  if (watched.size > 60) for (const x of watched) if (!x.isConnected) { liveObs.unobserve(x); watched.delete(x); }
+  watched.add(img);
+  liveObs.observe(img);
+}
+
 /** A sticker in a message: the picture alone, no bubble. */
 export function stickerView(id) {
-  const img = h('img', { class: 'sticker-img', src: stickerUrl(id), alt: 'Sticker', width: '160', height: '160', draggable: 'false', decoding: 'async' });
+  const img = h('img', { class: 'sticker-img', src: stickerStillUrl(id), alt: 'Sticker', width: '160', height: '160', draggable: 'false', decoding: 'async' });
+  img.dataset.still = stickerStillUrl(id);
+  img.dataset.anim = stickerUrl(id);
+  watchSticker(img);
   loadStickers().then((list) => { const s = list.find((x) => x.id === id); if (s) img.alt = 'Sticker: ' + s.label; });
-  img.addEventListener('error', () => { img.replaceWith(h('p', { class: 'msg-text bad' }, 'A sticker this app does not have yet.')); }, { once: true });
+  img.addEventListener('error', () => {
+    // no still copy (an older server): the moving one; no picture at all: say so
+    if (img.getAttribute('src') !== img.dataset.anim) { img.dataset.still = img.dataset.anim; img.src = img.dataset.anim; return; }
+    if (liveObs) liveObs.unobserve(img);
+    watched.delete(img);
+    img.replaceWith(h('p', { class: 'msg-text bad' }, 'A sticker this app does not have yet.'));
+  });
   return img;
 }
 

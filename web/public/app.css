@@ -418,8 +418,18 @@ body:has(> #root > .shell) { overflow: hidden; overscroll-behavior: none; }
   width: min(28rem, calc(100vw - 2rem)); overflow: visible; display: flex; flex-direction: column; gap: .5rem; pointer-events: none; color: var(--text);
 }
 #toasts:not(:popover-open):empty { display: none; }
-.toast { padding: .8rem 1rem; border-radius: .75rem; background: var(--pop); border: 1px solid var(--border-strong); box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .55); pointer-events: auto; }
-.toast-error { border-color: var(--danger); }
+/* a rounded card: a coloured mark, the words, a quiet x. The whole card is the button (tap or swipe it away). */
+.toast { display: flex; align-items: center; gap: .7rem; padding: .7rem .7rem .7rem .75rem; border-radius: 1rem; background: var(--pop);
+  border: 1px solid var(--border-strong); box-shadow: 0 .75rem 2rem rgba(0, 0, 0, .5), 0 .125rem .375rem rgba(0, 0, 0, .35);
+  pointer-events: auto; cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  will-change: transform, opacity; transition: background-color .15s; }
+.toast:hover { background: #2C3B33; }
+.toast-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: 50%;
+  background: var(--mint-dim); color: var(--mint); }
+.toast-error { border-color: rgba(255, 138, 128, .55); }
+.toast-error .toast-icon { background: var(--danger-bg); color: var(--danger); }
+.toast-text { flex: 1; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.toast-x { flex: none; display: inline-flex; color: var(--muted-2); opacity: .7; padding: .25rem; }
 
 /* ---------- call ---------- */
 .call { position: fixed; inset: 0; z-index: 500; display: flex; flex-direction: column; gap: 1rem; padding: 1rem; background: #070C09; }
@@ -535,7 +545,6 @@ body.in-call { overflow: hidden; }
   .head-act > span { display: none; }
   /* on a phone, little messages appear at the top: the message bar and keyboard stay free */
   #toasts { top: calc(max(0px, env(safe-area-inset-top)) + 4rem); bottom: auto; } /* just under the header */
-  #toasts .toast { animation-name: toast-down; }
   /* list <-> conversation: the conversation slides in, the list slides back in when you go back */
   .app[data-view="thread"] .pane { animation: slide-from-right .26s var(--ease-out); }
   .app[data-view="list"] .sidebar { animation: slide-from-left .22s var(--ease-out); }
@@ -785,7 +794,6 @@ dialog.dlg[open]::backdrop, dialog.fs[open]::backdrop { animation: fade-in .2s e
 dialog.fs[open] { animation: fade-in .18s ease-out; }
 .menu:not([hidden]) { animation: pop-in .14s var(--ease-out); }
 .tip:not([hidden]) { animation: fade-in .12s ease-out; }
-.toast { animation: toast-in .24s var(--ease-out); }
 /* a conversation or settings page fades in where the last one was (desktop) */
 .pane > * { animation: fade-in .16s ease-out; }
 /* the send arrow flies off */
@@ -796,7 +804,6 @@ dialog.fs[open] { animation: fade-in .18s ease-out; }
 @keyframes dlg-in { from { opacity: 0; transform: translateY(.6rem) scale(.97); } }
 @keyframes sheet-up { from { transform: translateY(40%); opacity: .4; } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(.6rem); } }
-@keyframes toast-down { from { opacity: 0; transform: translateY(-.6rem); } }
 @keyframes msg-arrive { from { opacity: 0; transform: translateY(.7rem) scale(.96); } }
 @keyframes slide-from-right { from { transform: translateX(28%); opacity: .3; } }
 @keyframes slide-from-left { from { transform: translateX(-18%); opacity: .3; } }
@@ -974,3 +981,7 @@ dialog.viewer-fs::backdrop { background: transparent; animation: none; }
 .pack-btn:active { transform: scale(.92); }
 .stick-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .1rem .6rem .75rem; }
 .stick-scroll .fun-section + .fun-section { margin-top: .35rem; }
+
+/* "Commu is open source": a quiet line in Settings */
+.source-line { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .45rem; color: var(--muted); margin: 0; }
+.source-line .icon { flex: none; color: var(--muted-2); }

@@ -259,19 +259,152 @@ export function confirmDialog({ title, message, confirmLabel = 'Yes', cancelLabe
 
 /* ---------- toasts, fields, busy ---------- */
 
+// A little message that glides in, stays a few seconds and glides out. A tap sends it away at once; so does a swipe
+// to the side (or up, on a phone where they show at the top). While a finger or the mouse rests on it, it waits.
+// The same words twice do not stack: the one showing gives a small nod and stays longer. At most 3 at a time.
+// Animations run with the Web Animations API: they survive the host being shown again above a new dialog (CSS
+// animations would replay), and the others slide smoothly into the place one leaves.
+const TOAST_MAX = 3;
+const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+const atTop = () => !!(window.matchMedia && matchMedia('(max-width: 47.5rem)').matches); // phones: under the header
+const SPRING = 'cubic-bezier(.22, 1.2, .36, 1)';
+const EASE_OUT = 'cubic-bezier(.2, .8, .2, 1)';
+
+function showHost(host) {
+  // The host is a popover so it sits in the top layer; showing it again puts it above a dialog opened since.
+  try {
+    if (!host.showPopover) return;
+    const open = host.matches(':popover-open');
+    const above = document.querySelector('dialog[open]');
+    if (open && !above) return;
+    if (open) host.hidePopover();
+    host.showPopover();
+  } catch (e) { /* older browsers: it simply shows in normal flow */ }
+}
+
+/** Slides the other toasts from where they were to where they are now (after one came or went). */
+function slideOthers(host, before) {
+  if (reduceMotion()) return;
+  for (const [el, top] of before) {
+    if (!el.isConnected) continue;
+    const dy = top - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 0.5) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 280, easing: EASE_OUT, composite: 'add' });
+  }
+}
+const positions = (host) => new Map([...host.children].map((el) => [el, el.getBoundingClientRect().top]));
+
 export function toast(text, kind = 'info') {
   const host = document.getElementById('toasts');
   if (!host) return;
-  const t = h('div', { class: 'toast toast-' + kind }, text);
+  const life = (kind === 'error' ? 7000 : 4000) + Math.min(4000, String(text).length * 40);
+
+  const same = [...host.children].find((x) => x._toast && !x._toast.leaving && x._toast.text === text);
+  if (same) { same._toast.again(); return; }
+
+  const t = h('div', { class: 'toast toast-' + kind },
+    h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, icon(kind === 'error' ? 'alert' : 'check', 18)),
+    h('span', { class: 'toast-text' }, text),
+    h('span', { class: 'toast-x', 'aria-hidden': 'true' }, icon('close', 16)));
+  const from = atTop() ? -1 : 1;
+  const st = { text, leaving: false, timer: 0, left: life, started: 0, held: false };
+  t._toast = st;
+
+  const before = positions(host);
   host.append(t);
-  // The host is a popover so it sits in the top layer; re-showing it puts it above any dialog opened since.
-  try {
-    if (host.showPopover) { if (host.matches(':popover-open')) host.hidePopover(); host.showPopover(); }
-  } catch (e) { /* older browsers: it simply shows in normal flow */ }
-  setTimeout(() => {
-    t.remove();
-    try { if (!host.children.length && host.matches(':popover-open')) host.hidePopover(); } catch (e) { /* closed */ }
-  }, kind === 'error' ? 8000 : 5000);
+  showHost(host);
+  slideOthers(host, before);
+  if (!reduceMotion()) {
+    t.animate([
+      { opacity: 0, transform: `translateY(${from * 14}px) scale(.94)` },
+      { opacity: 1, transform: 'none' }
+    ], { duration: 380, easing: SPRING });
+  }
+
+  function arm() { clearTimeout(st.timer); st.started = Date.now(); st.timer = setTimeout(() => leave(0, 0), st.left); }
+  function hold() { if (st.held || st.leaving) return; st.held = true; clearTimeout(st.timer); st.left = Math.max(1500, st.left - (Date.now() - st.started)); }
+  function release() { if (!st.held || st.leaving) return; st.held = false; arm(); }
+
+  /** Leaves: dx/dy say which way it was flung (0, 0 = it simply fades). */
+  function leave(dx, dy) {
+    if (st.leaving) return;
+    st.leaving = true;
+    clearTimeout(st.timer);
+    t.style.pointerEvents = 'none';
+    const done = () => {
+      const pos = positions(host);
+      pos.delete(t);
+      t.remove();
+      slideOthers(host, pos);
+      try { if (!host.children.length && host.matches(':popover-open')) host.hidePopover(); } catch (e) { /* closed */ }
+    };
+    if (reduceMotion()) { done(); return; }
+    const now = getComputedStyle(t).transform;
+    const start = { opacity: getComputedStyle(t).opacity, transform: now === 'none' ? 'none' : now };
+    const end = dx || dy
+      ? { opacity: 0, transform: `translate(${dx}px, ${dy}px)` }
+      : { opacity: 0, transform: `translateY(${from * 10}px) scale(.94)` };
+    const a = t.animate([start, end], { duration: dx || dy ? 220 : 260, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+    a.onfinish = done;
+    a.oncancel = done;
+  }
+
+  st.again = () => {
+    st.left = life;
+    if (!st.held) arm();
+    if (!reduceMotion()) t.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' }], { duration: 300, easing: EASE_OUT });
+  };
+
+  /* tap to close, swipe to fling away */
+  let down = null;
+  t.addEventListener('pointerdown', (e) => {
+    if (st.leaving) return;
+    down = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId, moved: false };
+    try { t.setPointerCapture(e.pointerId); } catch (er) { /* fine */ }
+    hold();
+  });
+  t.addEventListener('pointermove', (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    const dx = e.clientX - down.x;
+    // up only toward the edge it came from; sideways both ways
+    const dy = from < 0 ? Math.min(0, e.clientY - down.y) : Math.max(0, e.clientY - down.y);
+    if (!down.moved && Math.hypot(dx, dy) < 6) return;
+    down.moved = true;
+    const far = Math.min(1, Math.max(Math.abs(dx) / 160, Math.abs(dy) / 70));
+    t.style.transform = Math.abs(dx) >= Math.abs(dy) ? `translateX(${dx}px)` : `translateY(${dy}px)`;
+    t.style.opacity = String(1 - far * 0.7);
+  });
+  const up = (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    const d = down;
+    down = null;
+    const dx = e.clientX - d.x;
+    const dy = from < 0 ? Math.min(0, e.clientY - d.y) : Math.max(0, e.clientY - d.y);
+    const ms = Math.max(1, Date.now() - d.t);
+    if (e.type === 'pointerup' && !d.moved) { leave(0, 0); return; } // a tap
+    const sideways = Math.abs(dx) >= Math.abs(dy);
+    const flung = sideways ? Math.abs(dx) > 70 || Math.abs(dx) / ms > 0.5 : Math.abs(dy) > 28 || Math.abs(dy) / ms > 0.4;
+    if (flung && e.type === 'pointerup') {
+      const w = t.offsetWidth;
+      leave(sideways ? Math.sign(dx) * (w + 40) : 0, sideways ? 0 : from * (t.offsetHeight + 40));
+      return;
+    }
+    // not far enough: it springs back into place
+    const was = { transform: t.style.transform || 'none', opacity: t.style.opacity || '1' };
+    t.style.transform = '';
+    t.style.opacity = '';
+    if (!reduceMotion()) t.animate([was, { transform: 'none', opacity: 1 }], { duration: 300, easing: SPRING });
+    release();
+  };
+  t.addEventListener('pointerup', up);
+  t.addEventListener('pointercancel', up);
+  t.addEventListener('mouseenter', hold);
+  t.addEventListener('mouseleave', () => { if (!down) release(); });
+
+  st.close = () => leave(0, 0);
+  arm();
+  // too many: the oldest goes first
+  const live = [...host.children].filter((x) => x._toast && !x._toast.leaving);
+  if (live.length > TOAST_MAX) live[0]._toast.close();
 }
 
 let fieldSeq = 0;
