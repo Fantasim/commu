@@ -391,7 +391,7 @@ body:has(> #root > .shell) { overflow: hidden; overscroll-behavior: none; }
 .msg.out { align-self: flex-end; background: var(--own); color: #F0FAF4; border-radius: 1.25rem 1.25rem .4rem 1.25rem; }
 .msg-text { margin: 0; font-size: 1.0625rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-text.bad { font-style: italic; color: var(--muted-2); }
-.msg-time { font-size: .8125rem; color: var(--muted); }
+.msg-time { display: inline-flex; align-items: center; gap: .35rem; font-size: .8125rem; color: var(--muted); }
 .msg.out .msg-time { color: #BBD6C9; align-self: flex-end; display: inline-flex; align-items: center; gap: .35rem; }
 .ticks { display: inline-flex; align-items: center; gap: .2rem; }
 .ticks-sent, .ticks-delivered { color: #BBD6C9; }
@@ -409,7 +409,7 @@ body:has(> #root > .shell) { overflow: hidden; overscroll-behavior: none; }
 .load-more { align-self: center; }
 
 .composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; padding: .7rem 1.25rem 1rem; }
-.composer-extras { flex: 1 0 100%; display: flex; flex-direction: column; gap: .5rem; }
+.composer-extras { flex: 1 0 100%; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: .5rem; }
 .composer-extras:not(:has(> :not([hidden]))) { display: none; }
 .composer-plus.icon-btn { width: 3rem; height: 3rem; }
 .composer.compact { padding: .6rem; }
@@ -1151,7 +1151,11 @@ dialog.viewer-fs::backdrop { background: transparent; animation: none; }
 .msg.has-media .quote, .msg.sticker-msg .quote, .msg.gif-msg .quote { width: auto; margin: .35rem .55rem .3rem; }
 .msg.sticker-msg .quote { background: var(--raise); }
 .reply-strip { color: var(--mint); }
-.reply-body { display: flex; flex-direction: column; min-width: 0; }
+.reply-body { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.reply-strip { min-width: 0; }
+/* the ✕ of the Edit and Reply bars: in the row, big enough for a thumb (the photo tray puts its ✕ on the corner) */
+.edit-strip .tray-x { position: static; flex: none; width: 2.5rem; height: 2.5rem; transform: none; background: var(--raise-2); color: var(--text); }
+.edit-strip .tray-x:hover { background: var(--border-strong); }
 .reply-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-2); font-size: .9375rem; }
 @media (pointer: coarse) { .msgs .msg[data-mid] { touch-action: pan-y pinch-zoom; } }
 .msgs .msg[data-mid] { transition: transform .22s var(--ease-out); }
@@ -1177,7 +1181,7 @@ dialog.viewer-fs::backdrop { background: transparent; animation: none; }
 .react-pick.on { background: var(--mint-dim); box-shadow: inset 0 0 0 2px var(--mint); }
 
 /* ---------- saved messages ---------- */
-.saved-mark { display: inline-flex; color: var(--amber); }
+.saved-mark { display: inline-flex; flex: none; color: var(--amber); }
 .saved-list { display: flex; flex-direction: column; gap: .5rem; }
 .saved-item { display: flex; flex-direction: column; gap: .2rem; width: 100%; padding: .7rem .9rem; border: 1px solid var(--hair); border-radius: .75rem;
   background: var(--raise); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
