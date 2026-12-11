@@ -22,6 +22,28 @@ type staticFile struct {
 	etag  string
 	ctype string
 	cache string
+	web   string // only on versionFile: the fingerprint it carries
+}
+
+// versionFile is made at startup: `export const WEB = "<fingerprint of every other frontend file>"`. /api/state gives
+// the same value, so a page running older code (a stale cache) can tell and offer Update (PROTOCOL.md 6.1).
+const versionFile = "js/version.js"
+
+// webFingerprint hashes every file's name and bytes, in name order.
+func webFingerprint(files map[string]*staticFile) string {
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, n := range names {
+		h.Write([]byte(n))
+		h.Write([]byte{0})
+		h.Write(files[n].body)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
 // compressible lists the text types worth gzipping (pictures and videos are already compressed).
@@ -58,6 +80,9 @@ func loadStatic(root fs.FS) (map[string]*staticFile, error) {
 		return nil, fmt.Errorf("load frontend: %w", err)
 	}
 	addStillStickers(files)
+	web := webFingerprint(files)
+	files[versionFile] = &staticFile{body: []byte(`export const WEB = "` + web + `";` + "\n"), web: web}
+	modules = append(modules, versionFile)
 	if idx, ok := files["index.html"]; ok && len(modules) > 0 {
 		sort.Strings(modules)
 		var links strings.Builder

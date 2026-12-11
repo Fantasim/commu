@@ -21,6 +21,8 @@ export const S = {
   viewing: null,       // conversation id currently on screen (thread or in-call chat)
   myAvatar: null,      // { id, key } of my profile picture (PROTOCOL.md 4.3)
   typing: new Map(),   // conversation id -> timer: the peer is typing right now
+  quotes: new Map(),   // conv id + '|' + message id -> Promise of the message a reply quotes (null once deleted)
+  drafts: new Map(),   // conversation id -> { text, reply? }: unsent text, sealed in localStorage (PROTOCOL.md 4)
 };
 
 const bus = new EventTarget();
@@ -40,6 +42,9 @@ export function resetState() {
   S.myAvatar = null;
   for (const t of S.typing.values()) clearTimeout(t);
   S.typing.clear();
+  S.quotes.clear();
+  S.drafts.clear();
+  draftKeyP = null;
   document.title = 'Commu';
 }
 
@@ -73,8 +78,15 @@ function safeUrl(u) {
   } catch (e) { return ''; }
 }
 
-/** -> { type: 'text'|'media'|'code'|'unknown', text, ... } */
+/** -> { type: 'text'|'media'|'code'|'unknown', text, reply?, ... } */
 export function readPayload(obj) {
+  const out = readBody(obj);
+  const rid = obj && obj.reply && typeof obj.reply === 'object' ? num(obj.reply.id) : 0;
+  if (rid && out.type !== 'unknown') out.reply = rid;
+  return out;
+}
+
+function readBody(obj) {
   if (!obj || typeof obj !== 'object') return { type: 'unknown', text: '' };
   if (obj.t === 'text') {
     const out = { type: 'text', text: str(obj.body, 40000) };
@@ -122,13 +134,31 @@ export function readPayload(obj) {
 
 async function decorate(conv, m) {
   if (m.kind === 'clear') return { ...m, text: '' };
+  let out;
   try {
     const key = await getConvKey(conv);
     const obj = await C.decryptMessage(key, conv.id, m.sender, { iv: m.iv, ct: m.ct });
-    return { ...m, ...readPayload(obj) };
+    out = { ...m, ...readPayload(obj) };
   } catch (e) {
-    return { ...m, text: '', bad: true };
+    out = { ...m, text: '', bad: true };
   }
+  // Reactions: an edit event carries none, so leave them out there (applyEdit keeps the ones shown).
+  if (Array.isArray(m.reactions)) out.reactions = await readReactions(conv, m.id, m.reactions);
+  else if (!('reactions' in m)) out.reactions = [];
+  return out;
+}
+
+async function readReactions(conv, msgId, list) {
+  const key = await getConvKey(conv);
+  const out = [];
+  for (const r of list.slice(0, 8)) {
+    if (!r || typeof r.user !== 'string') continue;
+    try {
+      const e = await C.decryptReaction(key, conv.id, msgId, r.user, { iv: r.iv, ct: r.ct });
+      if (e) out.push({ user: r.user, e });
+    } catch (e) { /* a reaction that does not open is not shown */ }
+  }
+  return out;
 }
 
 function mediaWords(items) {
@@ -258,6 +288,7 @@ export async function loadAll() {
   const ids = new Set(convs.map((c) => c.id));
   for (const id of [...S.convs.keys()]) if (!ids.has(id)) S.convs.delete(id);
   S.requests = reqs;
+  await loadDrafts();
   updateTitle();
   emit('convs');
   emit('requests');
@@ -373,10 +404,21 @@ async function buildPayload(convId, draft, tmp, update) {
   return { obj, att };
 }
 
+// The composer of a conversation, while it is answering a message: whatever is sent next (text, photo, voice, sticker,
+// GIF, code) becomes the reply, and the composer forgets it.
+const replyTakers = new Map();
+export function setReplyTaker(convId, fn) {
+  if (fn) replyTakers.set(convId, fn); else replyTakers.delete(convId);
+}
+
 /** Sends any draft. A "sending" bubble shows progress; on failure it offers Try again (the draft is kept). */
 export async function sendDraft(convId, draft, retryOf) {
   const conv = S.convs.get(convId);
   if (!conv) return;
+  if (!retryOf && draft.reply === undefined) {
+    const take = replyTakers.get(convId);
+    draft.reply = (take && take()) || 0;
+  }
   const r = rec(convId);
   if (retryOf) r.pending = r.pending.filter((p) => p !== retryOf);
   const shown = draft.kind === 'media'
@@ -385,6 +427,7 @@ export async function sendDraft(convId, draft, retryOf) {
       : draft.kind === 'sticker' ? { type: 'sticker', text: '', sticker: draft.id }
       : draft.kind === 'gif' ? { type: 'gif', text: '', item: { w: draft.w, h: draft.h }, localUrl: draft.previewUrl || '' }
       : draft.kind === 'code' ? { type: 'code', lang: draft.lang, text: draft.text } : { type: 'text', text: draft.text };
+  if (draft.reply) shown.reply = draft.reply;
   const tmp = { id: 'tmp' + (++tmpSeq), sender: S.me.username, kind: 'msg', at: Date.now(), pending: true, draft, ...shown };
   r.pending.push(tmp);
   emit('conv:' + convId, { type: 'messages', sent: true });
@@ -397,12 +440,13 @@ export async function sendDraft(convId, draft, retryOf) {
   };
   try {
     const { obj, att } = await buildPayload(convId, draft, tmp, update);
+    if (draft.reply) obj.reply = { id: draft.reply };
     const key = await getConvKey(conv);
     const env = await C.encryptMessage(key, convId, S.me.username, obj);
     tmp.ct = env.ct; // lets the live echo of this very message replace the bubble
     const res = await post('/api/conversations/' + convId + '/messages', att.length ? { ...env, att } : env);
     r.pending = r.pending.filter((p) => p !== tmp);
-    const m = { id: res.id, sender: S.me.username, kind: 'msg', iv: env.iv, ct: env.ct, at: res.at, ...readPayload(obj) };
+    const m = { id: res.id, sender: S.me.username, kind: 'msg', iv: env.iv, ct: env.ct, at: res.at, reactions: [], ...readPayload(obj) };
     insert(r, m);
     setLast(conv, m);
     play(draft.kind === 'sticker' || draft.kind === 'gif' ? 'sticker' : 'sent');
@@ -447,6 +491,7 @@ export async function editMessage(convId, m, newText) {
       if (p.embed) obj.preview.embed = p.embed;
     }
   }
+  if (m.reply) obj.reply = { id: m.reply };
   const key = await getConvKey(conv);
   const env = await C.encryptMessage(key, convId, S.me.username, obj);
   const res = await put('/api/conversations/' + convId + '/messages/' + m.id, env);
@@ -456,7 +501,8 @@ export async function editMessage(convId, m, newText) {
 function applyEdit(conv, m) {
   const r = rec(conv.id);
   const i = r.list.findIndex((x) => x.id === m.id);
-  if (i >= 0) r.list[i] = { ...r.list[i], ...m };
+  if (i >= 0) r.list[i] = { ...r.list[i], ...m, reactions: r.list[i].reactions, saved: r.list[i].saved };
+  S.quotes.delete(conv.id + '|' + m.id);
   if (conv.last && conv.last.id === m.id) { conv.last = { ...conv.last, iv: m.iv, ct: m.ct }; conv.preview = previewOf(m); }
   emit('conv:' + conv.id, { type: 'messages', edited: m.id });
   emit('convs');
@@ -472,6 +518,182 @@ export function discardFailed(convId, tmp) {
   const r = rec(convId);
   r.pending = r.pending.filter((p) => p !== tmp);
   emit('conv:' + convId, { type: 'messages' });
+}
+
+/* ---------- replies, reactions, deleting, saved messages (PROTOCOL.md 4) ---------- */
+
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+function findMsg(convId, id) {
+  return rec(convId).list.find((x) => x.id === id) || null;
+}
+
+function patchMsg(convId, id, fn) {
+  const r = rec(convId);
+  const i = r.list.findIndex((x) => x.id === id);
+  if (i < 0) return false;
+  r.list[i] = fn(r.list[i]);
+  return true;
+}
+
+/** The message a reply quotes: from the loaded list, else fetched once. Resolves to null when it was deleted. */
+export function quoteOf(convId, id) {
+  const here = findMsg(convId, id);
+  if (here) return Promise.resolve(here);
+  const k = convId + '|' + id;
+  if (!S.quotes.has(k)) {
+    const conv = S.convs.get(convId);
+    const p = !conv ? Promise.resolve(null) : get('/api/conversations/' + convId + '/messages/' + id)
+      .then((m) => decorate(conv, m))
+      .catch((e) => { if (!(e && e.status === 404)) S.quotes.delete(k); return null; });
+    S.quotes.set(k, p);
+  }
+  return S.quotes.get(k);
+}
+
+/** Loads older pages until message id is in the list. -> true when it is there. */
+export async function loadUntil(convId, id) {
+  const r = rec(convId);
+  if (!r.loaded) await loadMessages(convId);
+  while (!r.list.some((x) => x.id === id) && r.more && r.list.length && r.list[0].id > id) {
+    const before = r.list.length;
+    await loadMessages(convId, true);
+    if (r.list.length === before) break;
+  }
+  return r.list.some((x) => x.id === id);
+}
+
+/** Sets my reaction to a message (emoji = '' removes it). Shown at once, undone if the server refuses. */
+export async function react(convId, m, emoji) {
+  const conv = S.convs.get(convId);
+  if (!conv || typeof m.id !== 'number') return;
+  const me = S.me.username;
+  const before = (findMsg(convId, m.id) || m).reactions || [];
+  const set = (list) => { patchMsg(convId, m.id, (x) => ({ ...x, reactions: list })); emit('conv:' + convId, { type: 'messages', edited: m.id }); };
+  set(before.filter((r) => r.user !== me).concat(emoji ? [{ user: me, e: emoji }] : []));
+  const path = '/api/conversations/' + convId + '/messages/' + m.id + '/reaction';
+  try {
+    if (emoji) {
+      const env = await C.encryptReaction(await getConvKey(conv), convId, m.id, me, emoji);
+      await put(path, env);
+    } else await del(path);
+  } catch (e) {
+    set(before);
+    throw e;
+  }
+}
+
+async function onReaction(ev) {
+  const conv = S.convs.get(ev.conv);
+  const id = Number(ev.id);
+  if (!conv || !findMsg(conv.id, id) || typeof ev.user !== 'string') return;
+  let e = '';
+  if (ev.iv && ev.ct) e = (await readReactions(conv, id, [{ user: ev.user, iv: ev.iv, ct: ev.ct }]))[0]?.e || '';
+  patchMsg(conv.id, id, (x) => ({ ...x, reactions: (x.reactions || []).filter((r) => r.user !== ev.user).concat(e ? [{ user: ev.user, e }] : []) }));
+  emit('conv:' + conv.id, { type: 'messages', edited: id });
+}
+
+export const canDelete = (m) => m && m.kind === 'msg' && m.sender === S.me.username && typeof m.id === 'number';
+
+/** Deletes one of my messages for both of us: nothing is left in its place. */
+export async function deleteMessage(convId, m) {
+  await del('/api/conversations/' + convId + '/messages/' + m.id);
+  await applyDelete(convId, m.id);
+}
+
+async function applyDelete(convId, id) {
+  const conv = S.convs.get(convId);
+  if (!conv) return;
+  const r = rec(convId);
+  const had = r.list.some((x) => x.id === id);
+  r.list = r.list.filter((x) => x.id !== id);
+  S.quotes.set(convId + '|' + id, Promise.resolve(null));
+  if (had) emit('conv:' + convId, { type: 'messages', edited: id });
+  if (conv.last && conv.last.id === id) {
+    const last = r.list[r.list.length - 1];
+    if (last && r.loaded) {
+      conv.last = null;
+      setLast(conv, last);
+    } else {
+      await loadAll(); // the list's last message and unread count come from the server
+      return;
+    }
+  }
+  // A message of theirs I had not read yet: the count comes from the server.
+  if (!isViewing(convId) && (conv.unread || 0) > 0) { await loadAll(); return; }
+  emit('convs');
+}
+
+/** Saves (or unsaves) a message, to find it again later (Saved messages). */
+export async function setSaved(convId, m, on) {
+  const path = '/api/conversations/' + convId + '/messages/' + m.id + '/saved';
+  const flip = (v) => { patchMsg(convId, m.id, (x) => ({ ...x, saved: v })); emit('conv:' + convId, { type: 'messages', edited: m.id }); };
+  flip(on);
+  try {
+    if (on) await put(path); else await del(path);
+  } catch (e) {
+    flip(!on);
+    throw e;
+  }
+}
+
+export async function loadSaved(convId) {
+  const conv = S.convs.get(convId);
+  if (!conv) return [];
+  const arr = await get('/api/conversations/' + convId + '/saved');
+  return Promise.all(arr.map((m) => decorate(conv, m)));
+}
+
+/* ---------- unsent text (PROTOCOL.md 4): sealed on this device, never sent ---------- */
+
+const DRAFT_PREFIX = 'commu.draft.';
+let draftKeyP = null;
+const draftKey = () => (draftKeyP = draftKeyP || C.selfKey(S.priv, S.pub));
+
+export const getDraft = (convId) => S.drafts.get(convId) || null;
+
+/** Remembers what is typed in a conversation (empty text and no reply forgets it). */
+export async function saveDraft(convId, d) {
+  const text = d && typeof d.text === 'string' ? d.text : '';
+  const reply = d && d.reply ? d.reply : 0;
+  const had = S.drafts.has(convId);
+  if (!text.trim() && !reply) {
+    S.drafts.delete(convId);
+    try { localStorage.removeItem(DRAFT_PREFIX + convId); } catch (e) { /* storage blocked */ }
+  } else {
+    const v = reply ? { text, reply } : { text };
+    S.drafts.set(convId, v);
+    try {
+      const env = await C.sealDraft(await draftKey(), convId, v);
+      if (S.drafts.get(convId) === v) localStorage.setItem(DRAFT_PREFIX + convId, JSON.stringify(env));
+    } catch (e) { /* storage blocked or full: it stays in memory */ }
+  }
+  if (had !== S.drafts.has(convId) || S.drafts.has(convId)) emit('drafts', convId);
+}
+
+/** Opens the drafts kept on this device (after sign-in). Ones that do not open (another account) are left alone. */
+async function loadDrafts() {
+  if (!S.priv) return;
+  let key;
+  try { key = await draftKey(); } catch (e) { return; }
+  for (const id of S.convs.keys()) {
+    if (S.drafts.has(id)) continue;
+    let raw = null;
+    try { raw = localStorage.getItem(DRAFT_PREFIX + id); } catch (e) { return; }
+    if (!raw) continue;
+    try {
+      const v = await C.openDraft(key, id, JSON.parse(raw));
+      if (v && typeof v.text === 'string' && !S.drafts.has(id)) S.drafts.set(id, { text: v.text.slice(0, 40000), ...(num(v.reply) ? { reply: num(v.reply) } : {}) });
+    } catch (e) { /* not ours */ }
+  }
+}
+
+/** Sign-out: no unsent text stays behind on this device. */
+export function forgetDrafts() {
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(DRAFT_PREFIX)) localStorage.removeItem(k);
+  } catch (e) { /* storage blocked */ }
+  S.drafts.clear();
 }
 
 /** The person is looking at the conversation: clear the badge and tell the peer (read receipt) once per new message. */
@@ -634,6 +856,7 @@ async function onClear(ev) {
   const m = await decorate(conv, ev.message);
   const r = rec(conv.id);
   r.list = [m]; r.pending = []; r.more = false; r.loaded = true;
+  for (const k of [...S.quotes.keys()]) if (k.startsWith(conv.id + '|')) S.quotes.delete(k);
   conv.last = null;
   conv.peerDelivered = conv.peerRead = 0;
   conv._deliveredSent = conv._readUpto = 0;
@@ -699,6 +922,11 @@ export function startLive() {
           break;
         case 'receipt': onReceipt(ev); break;
         case 'edit': await onEdit(ev); break;
+        case 'delete': await applyDelete(ev.conv, Number(ev.id)); break;
+        case 'reaction': await onReaction(ev); break;
+        case 'saved':
+          if (patchMsg(ev.conv, Number(ev.id), (x) => ({ ...x, saved: !!ev.saved }))) emit('conv:' + ev.conv, { type: 'messages', edited: Number(ev.id) });
+          break;
         case 'typing': if (S.convs.has(ev.conv)) setTyping(ev.conv, !ev.stop); break;
         case 'avatar': { // the peer's picture changed (or was removed)
           const conv = S.convs.get(ev.conv);

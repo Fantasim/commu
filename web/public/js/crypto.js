@@ -201,6 +201,29 @@ export async function decryptMessage(convKey, convId, sender, env) {
   return JSON.parse(dec.decode(unpad(plain)));
 }
 
+/* reactions (PROTOCOL.md 4): the emoji, bound to the message and to who reacted */
+const reactAad = (convId, msgId, user) => 'commu/v1/react|' + convId + '|' + msgId + '|' + user;
+
+export function encryptReaction(convKey, convId, msgId, user, emoji) {
+  return seal(convKey, pad32(enc.encode(JSON.stringify({ e: emoji }))), reactAad(convId, msgId, user));
+}
+
+export async function decryptReaction(convKey, convId, msgId, user, env) {
+  const obj = JSON.parse(dec.decode(unpad(await open(convKey, env, reactAad(convId, msgId, user)))));
+  return obj && typeof obj.e === 'string' && obj.e.length <= 16 ? obj.e : '';
+}
+
+/* unsent text (PROTOCOL.md 4): kept on this device only, sealed with the self key */
+const draftAad = (convId) => 'commu/v1/draft|' + convId;
+
+export function sealDraft(key, convId, obj) {
+  return seal(key, pad32(enc.encode(JSON.stringify(obj))), draftAad(convId));
+}
+
+export async function openDraft(key, convId, env) {
+  return JSON.parse(dec.decode(unpad(await open(key, env, draftAad(convId)))));
+}
+
 export function encryptEnv(convKey, convId, sender, callId, obj) {
   return seal(convKey, enc.encode(JSON.stringify(obj)), callAad(convId, sender, callId));
 }

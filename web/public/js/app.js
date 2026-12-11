@@ -2,7 +2,7 @@
 import './viewport.js';
 import { get, post, onUnauthorized, plainError, ApiError } from './api.js';
 import { loadIdentity, clearIdentity } from './keystore.js';
-import { S, resetState, loadAll, startLive, stopLive, on, acceptInvite } from './store.js';
+import { S, resetState, loadAll, startLive, stopLive, on, acceptInvite, forgetDrafts } from './store.js';
 import { h, clear } from './dom.js';
 import { toast, infoDialog } from './ui.js';
 import { showAuth, showUnlock, showBadInvite, claimDevice, showDeviceLinking, showBadDeviceLink } from './views/auth.js';
@@ -14,7 +14,7 @@ import { hangup } from './calls.js';
 import { openConv } from './router.js';
 import { refreshPush } from './notify.js';
 import { loadMyAvatar, wrapMissing } from './profile.js';
-import { setLoadedVersion, checkForUpdate } from './update.js';
+import { checkForUpdate } from './update.js';
 import * as socketEvents from './ws.js';
 
 const root = document.getElementById('root');
@@ -40,6 +40,7 @@ async function restart(message) {
 
 async function signOut() {
   try { await post('/api/logout'); } catch (e) { /* the session may already be gone */ }
+  forgetDrafts();
   await clearIdentity();
   await restart();
 }
@@ -176,7 +177,7 @@ async function boot() {
   if (join) stripHash();
   let st;
   try { st = await get('/api/state'); } catch (e) { showOffline(e); return; }
-  setLoadedVersion(st.version);
+  checkForUpdate(true); // old code from a stale cache gets the Update bar (update.js)
   S.gifsServer = !!st.gifs; // GIF search is set up on this server (PROTOCOL.md 4.6)
   if (device) {
     const id = st.user ? await loadIdentity() : null;

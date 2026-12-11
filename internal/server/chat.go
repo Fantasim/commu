@@ -45,7 +45,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	msgs, err := s.st.Messages(r.Context(), c.ID, before, limit)
+	msgs, err := s.st.Messages(r.Context(), c.ID, sessionOf(r).UserID, before, limit)
 	if err != nil {
 		s.internal(w, "list messages", err)
 		return

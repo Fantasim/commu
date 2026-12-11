@@ -92,6 +92,9 @@ const ICONS = {
   smile: [{ circle: [12, 12, 9] }, { d: 'M8.5 14a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01' }],
   external: [{ d: 'M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4' }],
   upload: [{ d: 'M12 15V3M7.5 7.5L12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7' }],
+  reply: [{ d: 'M10 8L5 12.5 10 17' }, { d: 'M5 12.5h9.5a4.5 4.5 0 0 1 4.5 4.5v1' }],
+  star: [{ d: 'M12 3.6l2.6 5.2 5.8.9-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.9z' }],
+  starFull: [{ d: 'M12 3.6l2.6 5.2 5.8.9-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.9z', fill: true }],
   at: [{ circle: [12, 12, 4] }, { d: 'M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8' }]
 };
 
@@ -110,7 +113,7 @@ export function icon(name, size = 20) {
   svg.classList.add('icon');
   for (const part of ICONS[name] || []) {
     let node;
-    if (part.d) { node = document.createElementNS(SVGNS, 'path'); node.setAttribute('d', part.d); }
+    if (part.d) { node = document.createElementNS(SVGNS, 'path'); node.setAttribute('d', part.d); if (part.fill) node.setAttribute('fill', 'currentColor'); }
     else if (part.rect) {
       node = document.createElementNS(SVGNS, 'rect');
       ['x', 'y', 'width', 'height', 'rx'].forEach((a, i) => node.setAttribute(a, String(part.rect[i])));

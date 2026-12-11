@@ -1,7 +1,8 @@
 // The conversation: message list, composer, header with safety number and clear history.
 import * as C from '../crypto.js';
 import { h, icon, avatar, clear, append, fmtTime, dayKey, dayLabel } from '../dom.js';
-import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf, isTyping, sendTyping, canEdit, editMessage } from '../store.js';
+import { S, on, rec, messagesOf, loadMessages, sendDraft, retrySend, discardFailed, markRead, clearConversation, peerStatus, markVerified, tickOf, isTyping, sendTyping, canEdit, editMessage,
+  REACTIONS, react, canDelete, deleteMessage, setSaved, loadSaved, quoteOf, loadUntil, previewOf, getDraft, saveDraft, setReplyTaker } from '../store.js';
 import { canRecord, startRecording, fmt as fmtDur } from '../voice.js';
 import { copyText } from '../dom.js';
 import { createFunPanel } from './funpicker.js';
@@ -31,7 +32,14 @@ function searchText(m) {
   return [m.text, p.title, p.desc, p.text, p.author, p.site].filter(Boolean).join('\n').toLowerCase();
 }
 
-export function createMessageList(convId, { compact = false, onEdit = null } = {}) {
+const EMOJI_NAMES = { '👍': 'thumbs up', '❤️': 'a heart', '😂': 'laughing', '😮': 'surprised', '😢': 'sad', '🙏': 'thank you' };
+
+/** One short line about a message, for a reply's quote and the saved list. */
+export function quoteLine(m) {
+  return previewOf(m).replace(/^You: /, '') || 'Message';
+}
+
+export function createMessageList(convId, { compact = false, onEdit = null, onReply = null, unreadAtOpen = 0 } = {}) {
   const el = h('div', { class: 'msgs' + (compact ? ' compact' : ''), role: 'log', 'aria-live': 'polite', 'aria-label': 'Messages', tabindex: '0' });
   let stick = true;
   // When the person has scrolled up, a new message does not yank the view: a button says it is there.
@@ -84,9 +92,10 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
       status = pl.el;
     }
     const sending = m.pending ? h('span', { class: 'ticks ticks-pending', title: 'Sending', 'aria-label': 'Sending' }, icon('clock', 15)) : null;
-    const meta = h('span', { class: 'msg-time' }, m.edited_at && !m.pending ? h('span', { class: 'edited', title: 'Edited ' + fmtTime(m.edited_at) }, 'edited') : null,
+    const meta = h('span', { class: 'msg-time' }, m.saved ? h('span', { class: 'saved-mark', 'aria-label': 'Saved' }, icon('starFull', 13)) : null,
+      m.edited_at && !m.pending ? h('span', { class: 'edited', title: 'Edited ' + fmtTime(m.edited_at) }, 'edited') : null,
       m.failed ? 'Not sent' : fmtTime(m.at), stored ? ticks(m, m === lastMine) : sending);
-    const kids = [...messageContent(m, convId), status, meta];
+    const kids = [m.reply ? quoteBox(m.reply) : null, ...messageContent(m, convId), status, reactRow(m), meta];
     if (m.failed) {
       kids.push(h('div', { class: 'msg-fail' },
         h('span', null, m.error || 'It could not be sent.'),
@@ -98,10 +107,74 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
     const fresh = !firstDraw && !seen.has(key) && !m.failed && !(mine && typeof m.id === 'number');
     seen.add(key);
     const hit = search.hits.has(key);
-    const b = h('div', { class: cls + (fresh ? ' arrive' : '') + (hit ? ' hit' : '') + (search.cur === key ? ' hit-now' : '') }, kids);
+    const b = h('div', { class: cls + (fresh ? ' arrive' : '') + (hit ? ' hit' : '') + (search.cur === key ? ' hit-now' : '') + (flashId === key ? ' flash' : '') + (m.reply ? ' has-quote' : '') }, kids);
     if (typeof key === 'number') { b.dataset.mid = String(key); byEl.set(b, m); }
     if (hit && search.q) markText(b, search.q);
     return b;
+  }
+
+  /* a reply shows the message it answers; a tap goes there */
+  function quoteBox(id) {
+    const who = h('strong', { class: 'quote-who' });
+    const what = h('span', { class: 'quote-text' }, 'Loading...');
+    const box = h('button', { type: 'button', class: 'quote', onclick: () => jumpTo(id) }, who, what);
+    const fill = (q) => {
+      if (!q) {
+        box.classList.add('gone');
+        box.disabled = true;
+        who.textContent = '';
+        what.textContent = 'This message was deleted.';
+        box.setAttribute('aria-label', 'Reply to a message that was deleted');
+        return;
+      }
+      const name = q.sender === S.me.username ? 'You' : q.sender;
+      who.textContent = name;
+      what.textContent = quoteLine(q);
+      box.setAttribute('aria-label', 'Reply to ' + name + ': ' + what.textContent + '. Show it');
+    };
+    const here = messagesOf(convId).find((x) => x.id === id);
+    if (here) fill(here); else quoteOf(convId, id).then(fill);
+    return box;
+  }
+
+  /* reactions under a message: tap one to add the same (or take yours back) */
+  function doReact(m, e) {
+    react(convId, m, e).catch((er) => toast(plainError(er), 'error'));
+  }
+  function reactRow(m) {
+    const rs = m.reactions || [];
+    if (!rs.length || m.pending || m.failed) return null;
+    const groups = new Map();
+    for (const r of rs) groups.set(r.e, (groups.get(r.e) || []).concat(r.user));
+    return h('div', { class: 'reacts' }, [...groups].map(([e, users]) => {
+      const mineR = users.includes(S.me.username);
+      const names = users.map((u) => (u === S.me.username ? 'you' : u));
+      const label = names.join(' and ');
+      return h('button', {
+        type: 'button', class: 'react-chip' + (mineR ? ' mine' : ''), 'data-tip': label.charAt(0).toUpperCase() + label.slice(1),
+        'aria-label': e + ' from ' + label + (mineR ? '. Remove yours' : '. Add the same'),
+        onclick: () => doReact(m, mineR ? '' : e)
+      }, h('span', { class: 'react-e', 'aria-hidden': 'true' }, e), users.length > 1 ? h('span', { class: 'react-n' }, String(users.length)) : null);
+    }));
+  }
+
+  /* going to a message (a reply's quote, a saved message): it lights up for a moment */
+  let flashId = null;
+  let flashTimer = 0;
+  async function jumpTo(id) {
+    let b = el.querySelector('.msg[data-mid="' + id + '"]');
+    if (!b) {
+      let ok = false;
+      try { ok = await loadUntil(convId, id); } catch (e) { ok = false; }
+      if (!ok) { toast('That message is not there any more.'); return; }
+      b = el.querySelector('.msg[data-mid="' + id + '"]');
+      if (!b) return;
+    }
+    flashId = id;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { flashId = null; const x = el.querySelector('.msg.flash'); if (x) x.classList.remove('flash'); }, 1800);
+    b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash');
+    b.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
   /* search (PROTOCOL.md 4.5): done here, on the device */
@@ -136,20 +209,32 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
     render({ search: true });
   }
 
-  /* press and hold a message (right click on a computer): Copy, and Edit for my own recent ones */
+  /* press and hold a message (right click on a computer): reactions, Reply, Copy, Edit, Save, Delete */
   let actionsOpen = null;
   function closeActions() { if (actionsOpen) { actionsOpen(); actionsOpen = null; } }
   function openActions(b, x, y) {
     const m = byEl.get(b);
     if (!m || m.kind !== 'msg') return false;
     const items = [];
+    if (onReply) items.push({ label: 'Reply', icon: 'reply', run: () => onReply(m) });
     if (m.text) items.push({ label: 'Copy', icon: 'copy', run: () => copyText(m.text).then(() => toast('Copied.'), () => toast('Could not copy.', 'error')) });
     if (onEdit && canEdit(m)) items.push({ label: 'Edit', icon: 'pencil', run: () => onEdit(m) });
-    if (!items.length) return false;
+    if (!m.bad) {
+      items.push(m.saved
+        ? { label: 'Remove from saved', icon: 'starFull', run: () => setSaved(convId, m, false).then(() => toast('Removed from saved messages.'), (e) => toast(plainError(e), 'error')) }
+        : { label: 'Save', icon: 'star', run: () => setSaved(convId, m, true).then(() => toast('Saved. Find it in the menu, under Saved messages.'), (e) => toast(plainError(e), 'error')) });
+    }
+    if (canDelete(m)) items.push({ label: 'Delete', icon: 'trash', danger: true, run: () => askDelete(m) });
     closeActions();
-    const pop = h('ul', { class: 'menu msg-menu', role: 'menu', 'aria-label': 'Message options', popover: 'manual' },
+    const myE = ((m.reactions || []).find((r) => r.user === S.me.username) || {}).e || '';
+    const bar = m.bad ? null : h('li', { role: 'none', class: 'react-bar' }, REACTIONS.map((e) => h('button', {
+      type: 'button', role: 'menuitem', class: 'react-pick' + (myE === e ? ' on' : ''),
+      'aria-label': (myE === e ? 'Remove ' : 'React with ') + (EMOJI_NAMES[e] || e), 'aria-pressed': String(myE === e),
+      onclick: () => { closeActions(); doReact(m, myE === e ? '' : e); }
+    }, e)));
+    const pop = h('ul', { class: 'menu msg-menu', role: 'menu', 'aria-label': 'Message options', popover: 'manual' }, bar,
       items.map((it) => h('li', { role: 'none' }, h('button', {
-        type: 'button', role: 'menuitem', class: 'menu-item',
+        type: 'button', role: 'menuitem', class: 'menu-item' + (it.danger ? ' danger' : ''),
         onclick: () => { closeActions(); it.run(); }
       }, icon(it.icon, 18), h('span', { class: 'grow' }, it.label)))));
     document.body.append(pop);
@@ -181,6 +266,16 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
     if (first) first.focus({ preventScroll: true });
     return true;
   }
+  async function askDelete(m) {
+    const ok = await confirmDialog({
+      title: 'Delete this message?',
+      message: 'It disappears for both of you, with its photos and videos. This cannot be undone.',
+      confirmLabel: 'Delete for both of us', cancelLabel: 'Keep it', danger: true
+    });
+    if (!ok) return;
+    try { await deleteMessage(convId, m); } catch (e) { toast(plainError(e), 'error'); }
+  }
+
   let holdTimer = 0;
   let holdAt = null;
   let lastOpen = 0;
@@ -188,8 +283,57 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
     const b = e.target.closest && e.target.closest('.msg[data-mid]');
     return b && !e.target.closest('button, a, video, input, textarea') ? b : null;
   };
+  /* swipe a message to the left to answer it (phones and tablets) */
+  let swipe = null; // { b, x, y, id, active, armed, arrow }
+  let swipeEndedAt = 0;
+  const SWIPE_AT = 56;
+  function endSwipe(reply) {
+    const sw = swipe;
+    swipe = null;
+    if (!sw || !sw.active) return;
+    swipeEndedAt = Date.now();
+    sw.b.classList.remove('swiping');
+    sw.b.style.transform = '';
+    if (sw.arrow) sw.arrow.remove();
+    if (reply && sw.armed) { const m = byEl.get(sw.b); if (m && onReply) onReply(m); }
+  }
+  el.addEventListener('pointermove', (e) => {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (!swipe.active) {
+      if (Math.abs(dy) > 12) { swipe = null; return; }
+      if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        swipe.active = true;
+        cancelHold();
+        try { swipe.b.setPointerCapture(e.pointerId); } catch (er) { /* fine without */ }
+        const br = swipe.b.getBoundingClientRect();
+        swipe.arrow = h('span', { class: 'swipe-reply', 'aria-hidden': 'true' }, icon('reply', 20));
+        swipe.arrow.style.top = Math.round(br.top + br.height / 2 - 18) + 'px';
+        swipe.arrow.style.left = Math.round(el.getBoundingClientRect().right - 52) + 'px'; // at the edge, where the finger goes
+        document.body.append(swipe.arrow);
+        swipe.b.classList.add('swiping');
+      } else return;
+    }
+    e.preventDefault();
+    const d = Math.max(-90, Math.min(0, dx));
+    swipe.b.style.transform = 'translateX(' + d + 'px)';
+    const p = Math.min(1, -d / SWIPE_AT);
+    swipe.arrow.style.opacity = String(p);
+    swipe.arrow.style.transform = 'scale(' + (0.6 + p * 0.4) + ')';
+    const armed = -d >= SWIPE_AT;
+    if (armed && !swipe.armed && navigator.vibrate) navigator.vibrate(10);
+    swipe.armed = armed;
+    swipe.arrow.classList.toggle('ready', armed);
+  });
+  el.addEventListener('pointerup', (e) => { if (swipe && e.pointerId === swipe.id) endSwipe(true); });
+  el.addEventListener('pointercancel', (e) => { if (swipe && e.pointerId === swipe.id) endSwipe(false); });
+  // a swipe that ended on a photo or a quote is not also a tap on it
+  el.addEventListener('click', (e) => { if (Date.now() - swipeEndedAt < 350) { e.preventDefault(); e.stopPropagation(); } }, true);
+
   el.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') return;
+    const sb = e.target.closest && e.target.closest('.msg[data-mid]');
+    if (sb && onReply && !e.target.closest('input, textarea, video, .voice-wave, .code-pre')) swipe = { b: sb, x: e.clientX, y: e.clientY, id: e.pointerId, active: false, armed: false, arrow: null };
     const b = target(e);
     if (!b) return;
     holdAt = { x: e.clientX, y: e.clientY };
@@ -209,6 +353,19 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
     if (openActions(b, e.clientX, e.clientY)) e.preventDefault();
   });
 
+  /* "New messages": a line above the first message that came in since the person last looked, where the chat opens */
+  let firstNew = null;       // id of the first unread message, once known
+  let newPending = unreadAtOpen > 0;
+  let scrolledToNew = false;
+  function findFirstNew(r) {
+    if (!newPending || !r.loaded) return;
+    const theirs = r.list.filter((m) => m.kind === 'msg' && typeof m.id === 'number' && m.sender !== S.me.username);
+    const i = theirs.length - unreadAtOpen;
+    if (i < 0 && r.more && r.list.length < 400) { if (!r.loading) queueMicrotask(() => loadMessages(convId, true)); return; } // older pages first
+    newPending = false;
+    if (theirs.length) firstNew = theirs[Math.max(0, i)].id;
+  }
+
   function render(detail) {
     if (detail && detail.type === 'progress') {
       const pl = progress.get(detail.tmp);
@@ -216,6 +373,8 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
     }
     progress.clear();
     const r = rec(convId);
+    findFirstNew(r);
+    if (detail && detail.sent) firstNew = null; // answering: the line has done its job
     const prevHeight = el.scrollHeight;
     const prevTop = el.scrollTop;
     clear(el);
@@ -232,13 +391,20 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
     for (const m of list) {
       const k = dayKey(m.at);
       if (k !== day) { day = k; el.append(h('div', { class: 'day' }, h('span', null, dayLabel(m.at)))); }
+      if (m.id === firstNew) el.append(h('div', { class: 'new-line', role: 'separator' }, h('span', null, 'New messages')));
       el.append(m.kind === 'clear' ? systemLine(m) : bubble(m, lastMine));
     }
     if (detail && detail.incoming && !stick) jump.hidden = false;
     el.append(jump);
     if (r.loaded) firstDraw = false;
     const now = search.cur != null && el.querySelector('.msg[data-mid="' + search.cur + '"]');
-    if (detail && detail.search && now) now.scrollIntoView({ block: 'center' });
+    const line = !scrolledToNew && firstNew != null && el.querySelector('.new-line');
+    if (line) {
+      scrolledToNew = true;
+      el.scrollTop = Math.max(0, el.scrollTop + line.getBoundingClientRect().top - el.getBoundingClientRect().top - 12);
+      stick = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+    } else if (newPending && r.loading) { /* still finding where the new messages start */ }
+    else if (detail && detail.search && now) now.scrollIntoView({ block: 'center' });
     else if (detail && detail.search && !search.q) { el.scrollTop = el.scrollHeight; jump.hidden = true; }
     else if (detail && detail.older) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
     else if (detail && detail.edited) el.scrollTop = prevTop;
@@ -248,8 +414,8 @@ export function createMessageList(convId, { compact = false, onEdit = null } = {
 
   const off = on('conv:' + convId, render);
   render();
-  requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
-  return { el, render, setSearch, destroy: () => { off(); closeActions(); } };
+  requestAnimationFrame(() => { if (!scrolledToNew) el.scrollTop = el.scrollHeight; });
+  return { el, render, setSearch, jumpTo, destroy: () => { off(); closeActions(); endSwipe(false); clearTimeout(flashTimer); } };
 }
 
 /* ---------- composer: text, photos/videos, code, link preview ---------- */
@@ -339,7 +505,12 @@ export function createComposer(convId, { compact = false } = {}) {
 
   // Editing one of my messages: the box shows it, a strip above says so.
   let editing = null;
+  let stash = '';          // what was typed before Edit, put back afterwards
   const editBox = h('div', { class: 'edit-strip', hidden: true });
+
+  // Answering a message: a strip above the box shows which one; whatever is sent next answers it.
+  let replyTo = 0;
+  const replyBox = h('div', { class: 'edit-strip reply-strip', hidden: true });
 
   // GIFs and stickers (only when turned on in Settings): a smiley inside the message box opens the panel.
   const funBtn = h('button', { type: 'button', class: 'composer-fun', 'aria-label': 'GIFs and stickers', 'aria-expanded': 'false', 'data-tip': 'GIFs and stickers', 'data-tip-pos': 'top', hidden: compact || !getGifs() }, icon('smile', 22));
@@ -347,11 +518,12 @@ export function createComposer(convId, { compact = false } = {}) {
   let fun = null;
 
   const form = h('form', { class: 'composer empty' + (compact ? ' compact' : '') + (voiceOk ? ' can-voice' : '') },
-    h('div', { class: 'composer-extras' }, editBox, tray, previewBox),
+    h('div', { class: 'composer-extras' }, editBox, replyBox, tray, previewBox),
     plusWrap, expand, field, sendBtn, micBtn, recBar, picker);
   form.classList.toggle('has-fun', !funBtn.hidden);
   function syncState() {
     const hasText = !!area.value.trim();
+    form.classList.toggle('replying', !!replyTo && !editing);
     form.classList.toggle('typing', !keepPlus && (document.activeElement === area || hasText || !!editing));
     form.classList.toggle('empty', !hasText && !files.length && !editing);
     form.classList.toggle('editing', !!editing);
@@ -415,7 +587,60 @@ export function createComposer(convId, { compact = false } = {}) {
   form.cleanup = () => {
     if (recording) { recording.cancel(); recording = null; }
     window.removeEventListener('commu:gifs', onPref);
+    flushDraft();
+    setReplyTaker(convId, null);
   };
+
+  /* replying */
+  function startReply(m) {
+    if (!m || typeof m.id !== 'number') return;
+    if (editing) stopEdit();
+    setReply(m.id, m);
+    area.focus();
+    keepDraft();
+  }
+  function setReply(id, m) {
+    replyTo = id;
+    const who = h('strong', null, 'Reply');
+    const what = h('span', { class: 'reply-what' });
+    const fill = (q) => {
+      if (!q) { stopReply(); return; }
+      who.textContent = 'Reply to ' + (q.sender === S.me.username ? 'yourself' : q.sender);
+      what.textContent = quoteLine(q);
+    };
+    clear(replyBox).append(icon('reply', 18), h('span', { class: 'grow reply-body' }, who, what),
+      h('button', { type: 'button', class: 'tray-x', 'aria-label': 'Do not reply', 'data-tip': 'Cancel reply', onclick: () => { stopReply(); keepDraft(); area.focus(); } }, icon('close', 16)));
+    replyBox.hidden = false;
+    if (m) fill(m); else quoteOf(convId, id).then((q) => { if (replyTo === id) fill(q); });
+    syncState();
+  }
+  function stopReply() {
+    if (!replyTo) return;
+    replyTo = 0;
+    replyBox.hidden = true;
+    syncState();
+  }
+  form.startReply = startReply;
+  // Anything sent from here (text, photo, voice, sticker, GIF, code) takes the reply with it.
+  setReplyTaker(convId, () => { const id = replyTo; if (id) { stopReply(); keepDraft(); } return id; });
+
+  /* unsent text stays, sealed on this device, until it is sent (PROTOCOL.md 4) */
+  let draftTimer = 0;
+  function flushDraft() {
+    if (!draftTimer) return;
+    clearTimeout(draftTimer);
+    draftTimer = 0;
+    saveDraft(convId, { text: editing ? stash : area.value, reply: replyTo });
+  }
+  function keepDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(flushDraft, 400);
+  }
+  const pageHide = () => flushDraft();
+  window.addEventListener('pagehide', pageHide);
+  document.addEventListener('visibilitychange', pageHide);
+  const prevCleanup = form.cleanup;
+  form.cleanup = () => { prevCleanup(); window.removeEventListener('pagehide', pageHide); document.removeEventListener('visibilitychange', pageHide); };
 
   /* editing */
   function startEdit(m) {
@@ -425,7 +650,10 @@ export function createComposer(convId, { compact = false } = {}) {
     renderTray();
     preview = null;
     renderPreview();
+    if (!editing) stash = area.value;
+    stopReply();
     editing = m;
+    syncState();
     clear(editBox).append(icon('pencil', 18), h('span', { class: 'grow' }, h('strong', null, 'Edit your message')),
       h('button', { type: 'button', class: 'tray-x', 'aria-label': 'Stop editing', onclick: stopEdit }, icon('close', 16)));
     editBox.hidden = false;
@@ -439,7 +667,8 @@ export function createComposer(convId, { compact = false } = {}) {
     if (!editing) return;
     editing = null;
     editBox.hidden = true;
-    area.value = '';
+    area.value = stash;
+    stash = '';
     grow();
     syncState();
   }
@@ -588,6 +817,7 @@ export function createComposer(convId, { compact = false } = {}) {
     } else typingStop();
     grow();
     syncState();
+    if (!editing) keepDraft();
     clearTimeout(previewTimer);
     previewTimer = setTimeout(checkLink, 700);
   });
@@ -597,6 +827,7 @@ export function createComposer(convId, { compact = false } = {}) {
   area.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touchFirst) { e.preventDefault(); form.requestSubmit(); }
     if (e.key === 'Escape' && editing) { e.preventDefault(); stopEdit(); }
+    else if (e.key === 'Escape' && replyTo) { e.preventDefault(); stopReply(); keepDraft(); }
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -625,10 +856,19 @@ export function createComposer(convId, { compact = false } = {}) {
     grow();
     keepPlus = false;
     typingStop();
+    clearTimeout(draftTimer); draftTimer = 0;
+    saveDraft(convId, null);
     if (typingNow) area.focus({ preventScroll: true }); // the keyboard stays up for the next message
     syncState();
     sendBtn.classList.remove('sent'); void sendBtn.offsetWidth; sendBtn.classList.add('sent'); // a little "whoosh"
   });
+  const kept = getDraft(convId);
+  if (kept) {
+    area.value = kept.text || '';
+    if (kept.reply) setReply(kept.reply, null);
+    requestAnimationFrame(grow);
+    syncState();
+  }
   return form;
 }
 
@@ -640,8 +880,39 @@ export function createThread(convId) {
   S.viewing = convId;
 
   let composer = null;
-  const list = createMessageList(convId, { onEdit: (m) => composer && composer.startEdit(m) });
+  const unreadAtOpen = conv.unread || 0; // before it is marked read: where the "New messages" line goes
+  const list = createMessageList(convId, {
+    unreadAtOpen,
+    onEdit: (m) => composer && composer.startEdit(m),
+    onReply: (m) => composer && composer.startReply(m)
+  });
   composer = createComposer(convId);
+
+  /* saved messages of this conversation: a list to go back to them */
+  async function openSaved() {
+    const body = h('div', { class: 'saved-list' }, h('p', { class: 'muted' }, 'Loading...'));
+    const dlg = openDialog({
+      title: 'Saved messages', content: body,
+      description: 'Only you see what you saved.',
+      actions: [{ label: 'Close', kind: 'ghost' }]
+    });
+    let items;
+    try { items = await loadSaved(convId); } catch (e) { clear(body).append(h('p', { class: 'msg-error' }, plainError(e))); return; }
+    clear(body);
+    if (!items.length) {
+      body.append(h('p', { class: 'empty-note' }, 'Nothing saved yet. Press and hold a message (right click on a computer), then choose Save.'));
+      return;
+    }
+    for (const m of items.slice().reverse()) {
+      const who = m.sender === S.me.username ? 'You' : m.sender;
+      body.append(h('button', {
+        type: 'button', class: 'saved-item',
+        onclick: () => { dlg.close(); list.jumpTo(m.id); }
+      },
+        h('span', { class: 'saved-top' }, h('strong', null, who), h('span', { class: 'muted' }, dayLabel(m.at) + ', ' + fmtTime(m.at))),
+        h('span', { class: 'saved-text' }, quoteLine(m))));
+    }
+  }
 
   /* search in this conversation: the whole history is opened here and searched on this device */
   const sInput = h('input', { type: 'search', class: 'input search-input', placeholder: 'Search in this chat', 'aria-label': 'Search in this conversation', enterkeyhint: 'search', autocomplete: 'off' });
@@ -785,6 +1056,7 @@ export function createThread(convId) {
     iconName: 'more', ariaLabel: 'More options for this conversation', tip: 'More', className: 'icon-btn head-act', iconSize: 22,
     items: [
       { label: 'Search in this chat', icon: 'search', onSelect: openSearch },
+      { label: 'Saved messages', icon: 'star', onSelect: openSaved },
       { label: 'Photos, videos and links', icon: 'gallery', onSelect: () => openGallery(convId) },
       { label: 'Send code', icon: 'code', onSelect: () => openCodeDialog(convId) },
       { label: 'Safety number', icon: 'shield', onSelect: () => togglePanel(true) },

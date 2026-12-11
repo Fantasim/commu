@@ -18,6 +18,9 @@ type Message struct {
 	At     int64  `json:"at"`
 	// EditedAt is set when the sender replaced the content (PROTOCOL.md 4).
 	EditedAt int64 `json:"edited_at,omitempty"`
+	// Reactions are the members' encrypted reactions; Saved is the viewer's own mark (PROTOCOL.md 4).
+	Reactions []Reaction `json:"reactions,omitempty"`
+	Saved     bool       `json:"saved,omitempty"`
 }
 
 // Peer is the other person in a conversation.
@@ -191,8 +194,8 @@ func (s *Store) AddMessage(ctx context.Context, convID string, senderID int64, s
 	return m, nil
 }
 
-// Messages returns up to limit messages older than before (0 = newest), ascending.
-func (s *Store) Messages(ctx context.Context, convID string, before int64, limit int) ([]Message, error) {
+// Messages returns up to limit messages older than before (0 = newest), ascending, as viewerID sees them.
+func (s *Store) Messages(ctx context.Context, convID string, viewerID, before int64, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
@@ -213,10 +216,17 @@ func (s *Store) Messages(ctx context.Context, convID string, before int64, limit
 		}
 		out = append(out, m)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list messages: %w", err)
+	}
+	rows.Close()
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
-	return out, rows.Err()
+	if err := s.fillExtras(ctx, viewerID, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Receipt is how far one member has received and read a conversation.

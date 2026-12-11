@@ -72,8 +72,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Gate    bool      `json:"gate"` // always true: there is no site password any more (kept for old cached pages)
 		User    *userJSON `json:"user"`
 		Version string    `json:"version"`
+		Web     string    `json:"web"`  // fingerprint of the app's files, also in /js/version.js (PROTOCOL.md 6.1)
 		Gifs    bool      `json:"gifs"` // the GIF search is set up (stickers need nothing)
-	}{Gate: true, Version: s.Version, Gifs: s.gifs != nil}
+	}{Gate: true, Version: s.Version, Web: s.web, Gifs: s.gifs != nil}
 	if sess := s.session(r); sess != nil {
 		out.User = &userJSON{ID: sess.UserID, Username: sess.Username}
 	}

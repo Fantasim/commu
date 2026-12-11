@@ -91,6 +91,25 @@ Message plaintext is UTF-8 JSON, one of (unknown `t` values are shown as "not su
 {"t":"gif", "item": att (mime video/mp4) + {w,h}, "title":"..."}                a GIF, see 4.6
 ```
 
+**Replies:** any of the payloads above may carry `"reply": {"id": <message id>}`: the message it answers, in the same
+conversation. Nothing of the quoted message is copied: the reader shows it from its own copy (or `GET .../messages/{mid}`,
+6.3), so once that message is deleted the quote only says it is gone. Readers that do not know the field ignore it.
+
+**Reactions** (one per member per message, any message of the conversation): the emoji is encrypted with the
+conversation key, `{"e":"👍"}` padded like a message, `aad = "commu/v1/react|" + convId + "|" + messageId + "|" +
+reactorUsername`. The server stores only who reacted to which message, never with what. Readers accept a string of at
+most 16 UTF-16 units.
+
+**Deleting** (by its sender, any time): the message, its reactions, saved marks and files are removed from the server
+for both people. Nothing is left in its place; a reply to it shows "deleted".
+
+**Saved messages:** a member can mark any message of a conversation as saved, to find it again. The server keeps
+the mark (who saved which message id) so every device of that member sees it; the other person is never told.
+
+**Unsent text** stays on the device, per conversation, sealed with the member's self key (`selfKey`, 4.3) as
+`{"text":"...","reply"?:id}`, `aad = "commu/v1/draft|" + convId`, in `localStorage["commu.draft." + convId]`. It never
+reaches the server and is erased on sign-out.
+
 **Editing** (text and code only, by their sender, within 48 hours): the sender encrypts the new payload exactly like
 a new message (same AAD) and replaces the stored `iv`/`ct` (6.3); the message keeps its id and gets `edited_at`.
 
@@ -231,7 +250,8 @@ with an HTTP status; codes are stable strings the UI maps to plain words.
 
 | Call | Body | Result |
 |---|---|---|
-| `GET /api/state` | | `{gate:true, user:null\|{id,username}}` (`gate` is always true: kept for old cached pages) |
+| `GET /api/state` | | `{gate:true, user:null\|{id,username}, version, web, gifs}` (`gate` is always true: kept for old cached pages). `web` is a fingerprint of the app's own files; the same value is in `/js/version.js` (`export const WEB`), so a page can tell that the code it runs is older than the server's and offer **Update** |
+| `POST /api/refresh` | | `204` with `Clear-Site-Data: "cache"`: the browser drops its cached copy of the app (never its stored keys or sign-in). Then the page fetches every app file again, bypassing the cache, and reloads |
 | `POST /api/join` | `{code}` | `200 {inviter}` (`""` when the operator made the code). `400 bad_invite`, `429 slow_down` (6.1.1). Does not sign anyone in |
 | `GET /api/kdf?username=` | | `{salt,iter}`; unknown names get a deterministic fake salt (no enumeration) |
 | `POST /api/register` | `{invite,username,kdf:{salt,iter},auth,pub,wrap_pass}` | `201 {...me, conversation?}`, signed in. `conversation` (6.3) is present when the invite was a member's: inviting someone means wanting to talk to them, so the conversation between the new member and the inviter is created with the account, no request to accept. The inviter gets a live `conversation.new` event. `400 bad_invite`, `409 name_taken` |
@@ -276,8 +296,8 @@ tested. Each failure and each lock is logged with the IP and the kind of check, 
 
 `conversation` = `{id, peer:{username,pub,avatar?:{id,wrap}}, created_at, unread, last:null|message, peer_delivered, peer_read, my_wrap}`
 (`peer_delivered`/`peer_read` = the highest message id the peer's devices received / the peer read: the ticks);
-`message` = `{id, sender, kind:"msg"|"clear", iv, ct, at, edited_at?}` (`id` increases monotonically per server; `clear`
-messages have empty `iv`/`ct`).
+`message` = `{id, sender, kind:"msg"|"clear", iv, ct, at, edited_at?, reactions?:[{user,iv,ct}], saved?:true}` (`id`
+increases monotonically per server; `clear` messages have empty `iv`/`ct`; `saved` is the caller's own mark, 4).
 
 | Call | Body | Result |
 |---|---|---|
@@ -285,6 +305,12 @@ messages have empty `iv`/`ct`).
 | `GET /api/conversations/{id}/messages?before=<id>&limit=<n≤100>` | | `[message]` ascending |
 | `POST /api/conversations/{id}/messages` | `{iv,ct,att?:[id]}` (ct ≤ 48 KiB, ≤ 30 attachment ids: the caller's own, unlinked uploads in this conversation) | `201 {id,at}`. `400 bad_attachment` |
 | `PUT /api/conversations/{id}/messages/{mid}` | `{iv,ct}` | `200 message` with `edited_at`; only the sender, only a `msg`, within 48 h (`403 not_editable`). Both members get an `edit` event |
+| `GET /api/conversations/{id}/messages/{mid}` | | `200 message` (a reply's quote, a saved message). `404` once deleted |
+| `DELETE /api/conversations/{id}/messages/{mid}` | | `204`; only its sender, only a `msg` (`403 not_deletable`). The row, its reactions, saved marks and files are gone. Both members get a `delete` event |
+| `PUT /api/conversations/{id}/messages/{mid}/reaction` | `{iv,ct}` (ct ≤ 256) | `204`, replaces the caller's reaction. Both members get a `reaction` event |
+| `DELETE /api/conversations/{id}/messages/{mid}/reaction` | | `204`. Both members get a `reaction` event without `iv`/`ct` |
+| `PUT` / `DELETE /api/conversations/{id}/messages/{mid}/saved` | | `204`. The caller's other devices get a `saved` event |
+| `GET /api/conversations/{id}/saved` | | `[message]` the caller saved, ascending |
 | `POST /api/conversations/{id}/attachments` | raw encrypted bytes, `Content-Type: application/octet-stream`, ≤ 100 MB | `201 {id}`. `413 too_large`, `507 storage_full` (each member holds at most 4 GB of files) |
 | `GET /api/attachments/{id}` | | the encrypted bytes (members of its conversation only, else `404`), cacheable: they never change |
 | `GET /api/preview?url=` | | `{url,title,description,site,kind,large,author?,handle?,text?,published?,image?:b64,image_type?,extra?:[{image,image_type}],embed?:{provider,id}}` (4.2). `400 bad_link`, `422 no_preview`, `429 slow_down` (60 per hour per member) |
@@ -329,6 +355,9 @@ Server to client:
 | `call.signal` | `conv`, `cid`, `from`, `env` |
 | `presence` | `username`, `online` (peers only) |
 | `edit` | `conv`, `message`: a message was edited (new `iv`/`ct`, `edited_at`) |
+| `delete` | `conv`, `id`: its sender deleted that message (4) |
+| `reaction` | `conv`, `id`, `user`, `iv?`, `ct?`: `user`'s reaction to message `id` changed (no `iv`/`ct` = removed) |
+| `saved` | `conv`, `id`, `saved`: one of my other devices saved (or unsaved) a message |
 | `receipt` | `conv`, `delivered`, `read`: how far the peer received and read (positions only move forward, never past the newest message) |
 | `avatar` | `conv`, `avatar`: `{id,wrap}` or `null`: the peer's picture changed (4.3) |
 | `device.linked` | `label`: a QR device link of this account was just used (3.1) |

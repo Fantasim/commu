@@ -1,7 +1,7 @@
 // The signed-in shell: conversation list on the left (requests first), thread, settings or get-started card on the right.
 // On narrow screens only one of the two is visible and the Back button returns to the list.
 import { h, icon, clear, avatar, listStamp } from '../dom.js';
-import { S, on, convsSorted, acceptRequest, declineRequest, cancelRequest, isTyping } from '../store.js';
+import { S, on, convsSorted, acceptRequest, declineRequest, cancelRequest, isTyping, getDraft } from '../store.js';
 import { plainError } from '../api.js';
 import { menu, toast, busy, iconBtn } from '../ui.js';
 import { openConv, openSettings } from '../router.js';
@@ -67,6 +67,14 @@ export function mountShell(root, { onLock, onSignOut }) {
 
   /* ---------- conversation list ---------- */
 
+  // Unsent text shows in the list (not for the conversation open on screen: it is right there).
+  function draftLine(c) {
+    const d = getDraft(c.id);
+    const t = d && d.text.replace(/\s+/g, ' ').trim();
+    if (!t || (S.route.name === 'chat' && S.route.conv === c.id)) return null;
+    return h('span', { class: 'conv-preview' }, h('span', { class: 'draft-word' }, 'Draft: '), t.slice(0, 80));
+  }
+
   function renderList() {
     clear(list);
     const all = convsSorted();
@@ -91,7 +99,7 @@ export function mountShell(root, { onLock, onSignOut }) {
           h('span', { class: 'conv-top' }, h('span', { class: 'conv-name' }, name), h('span', { class: 'conv-time' }, listStamp(c.lastAt))),
           h('span', { class: 'conv-bottom' }, isTyping(c.id)
             ? h('span', { class: 'conv-preview typing-line' }, 'typing', h('span', { class: 'typing-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')))
-            : h('span', { class: 'conv-preview' }, c.preview || 'No messages yet'),
+            : draftLine(c) || h('span', { class: 'conv-preview' }, c.preview || 'No messages yet'),
             unread ? h('span', { class: 'badge', 'aria-hidden': 'true' }, String(unread)) : null)));
       list.append(h('li', null, btn));
     }
@@ -184,6 +192,7 @@ export function mountShell(root, { onLock, onSignOut }) {
     on('requests', () => { renderRequests(); renderSideStart(); }),
     on('presence', renderList),
     on('typing', renderList),
+    on('drafts', renderList),
     on('route', () => { renderList(); renderPane(); }),
     on('me', () => { renderFooter(); renderList(); })
   ];

@@ -43,6 +43,7 @@ type Server struct {
 
 	// Version of the running build, given to pages so an open app can tell it is out of date and reload.
 	Version string
+	web     string // fingerprint of the frontend files (static.go versionFile); "" when served file by file
 
 	pushKeys      *push.Keys
 	pusher        pushSender        // nil when notifications are off
@@ -66,6 +67,9 @@ func New(cfg config.Config, st *store.Store, static fs.FS, log *slog.Logger) *Se
 		log.Warn("frontend not cached, serving it file by file", "err", err)
 	} else {
 		s.files = files
+		if v := files[versionFile]; v != nil {
+			s.web = v.web
+		}
 	}
 	return s
 }
@@ -114,6 +118,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/gifs/{gid}/preview", s.authed(s.handleGifMedia))
 	mux.HandleFunc("GET /api/gifs/{gid}/video", s.authed(s.handleGifMedia))
 	mux.HandleFunc("PUT /api/conversations/{id}/messages/{mid}", s.authed(s.handleEdit))
+	mux.HandleFunc("GET /api/conversations/{id}/messages/{mid}", s.authed(s.handleMessage))
+	mux.HandleFunc("DELETE /api/conversations/{id}/messages/{mid}", s.authed(s.handleDelete))
+	mux.HandleFunc("PUT /api/conversations/{id}/messages/{mid}/reaction", s.authed(s.handleReaction))
+	mux.HandleFunc("DELETE /api/conversations/{id}/messages/{mid}/reaction", s.authed(s.handleReaction))
+	mux.HandleFunc("PUT /api/conversations/{id}/messages/{mid}/saved", s.authed(s.handleSaved))
+	mux.HandleFunc("DELETE /api/conversations/{id}/messages/{mid}/saved", s.authed(s.handleSaved))
+	mux.HandleFunc("GET /api/conversations/{id}/saved", s.authed(s.handleSavedList))
+	mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	mux.HandleFunc("POST /api/me/avatar", s.authed(s.handleAvatarSet))
 	mux.HandleFunc("DELETE /api/me/avatar", s.authed(s.handleAvatarClear))
 	mux.HandleFunc("PUT /api/conversations/{id}/avatar-wrap", s.authed(s.handleAvatarWrap))
